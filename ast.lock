@@ -1,6 +1,6 @@
 {
   "org": {
-    "commit": "a46a36aada3d20d6b0c7fef9900b6fde308ba811",
+    "commit": "504b98f2e99523311cd0f51f0ed6adfcb4abe87d",
     "label": "HEAD",
     "ref": null,
     "repo": "epatel/ast-repo",
@@ -8,13 +8,13 @@
   },
   "sources": {
     "agent-skills": {
-      "commit": "a9c4ae7e568951e04005ea3e4cf0e50953d7494a",
-      "label": "v2026.12.05",
+      "commit": "ad8dcb5df1e45b86cd334bd045a834eb76584c82",
+      "label": "v2026.12.05.2",
       "ref": "latest-tag",
       "repo": "epatel/agent-skills"
     },
     "org": {
-      "commit": "a46a36aada3d20d6b0c7fef9900b6fde308ba811",
+      "commit": "504b98f2e99523311cd0f51f0ed6adfcb4abe87d",
       "label": "HEAD",
       "ref": null,
       "repo": "."
@@ -35,11 +35,11 @@
       "tree": "d8db7df70f2b4920a8e6f3335137ed68784d6f03"
     },
     "agent-skills:skill/review-agentic-setup": {
-      "commit": "a9c4ae7e568951e04005ea3e4cf0e50953d7494a",
+      "commit": "ad8dcb5df1e45b86cd334bd045a834eb76584c82",
       "dest": ".claude/skills/review-agentic-setup",
-      "hash": "sha256:97cf4bf28c78c7bf498b2887b2b3a444e0fee69d43c1555b319325a964779fa3",
+      "hash": "sha256:d08b3de25ccfd72280083973178348e48687deb9b0ca222a8e8257dfdc0b6e3d",
       "path": "review-agentic-setup",
-      "tree": "2c9c2df21713be6d2bf482ee0c0d6bbea268a3c9"
+      "tree": "1d36b0551513c9f9867842bbb2dfa464a3978468"
     },
     "org:card/agent-setup": {
       "commit": "a46a36aada3d20d6b0c7fef9900b6fde308ba811",
@@ -57,11 +57,11 @@
       "tree": "99c4fc63b56fed7da4c3bfe6902df4ef03882d8a"
     },
     "org:script/check-agent-docs.py": {
-      "commit": "a46a36aada3d20d6b0c7fef9900b6fde308ba811",
+      "commit": "504b98f2e99523311cd0f51f0ed6adfcb4abe87d",
       "dest": ".claude/scripts/check-agent-docs.py",
-      "hash": "sha256:52d0de15b7a85efd636552d6b4b610dc3bdcc7cc036156a4e0c2c31a80126f4d",
+      "hash": "sha256:0a8a7056f5cd7128b8501b7e68f3b4ad280d8e215088ade1cca8a3f1f962f39f",
       "path": "scripts/check-agent-docs.py",
-      "tree": "1da83c53a1bb8dbde4cd82b3f33062f3efa3907f"
+      "tree": "ab47cfcf56d81f8d6d7c28f3f931524861b63623"
     }
   },
   "version": 1

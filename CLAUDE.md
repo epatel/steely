@@ -56,7 +56,8 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
   and Enter/Esc) or `Toggle` (a checkbox, Enter flips it). Settings are saved to
   `/var/lib/pi-dash/settings.json`, and written through to the SD card in read-only mode.
   New settings go into `settings_items()`, new actions into `power_items()`.
-- Keys: R1/R2 (`KEY_UP`/`KEY_DOWN`) change page, R3/R4 (`KEY_LEFT`/`KEY_RIGHT`) move
+- Keys: R1/R2 (`KEY_UP`/`KEY_DOWN`, printed ✕ ▼ on the HAT) change page, R3/R4
+  (`KEY_LEFT`/`KEY_RIGHT`, printed ■ ●; on-screen hints use these symbols) move
   between items, Enter selects, Esc cancels or goes home. Buttons never quit the app.
 - The BLE scanner (bleak) runs on its own asyncio loop in a thread, and only while the
   BLE page is showing.

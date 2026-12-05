@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tiny status dashboard for the 2.2" 320x240 TFT HAT.
 
-Buttons: R1/R2 (right, top two)    = previous/next page
-         R3/R4 (right, bottom two) = previous/next item, or change a value while editing
+Buttons: R1/R2 (right, top two: ✕ ▼)    = previous/next page
+         R3/R4 (right, bottom two: ■ ●) = previous/next item, or change a value while editing
          Enter (left top)          = edit a value / save it; hold 2 s to run an action
          Esc (left bottom)         = cancel editing, else back to the first page
 Stop it with Ctrl-C, or `sudo systemctl stop pi-dash` when run as the service.
@@ -751,21 +751,21 @@ def render_message(title, sub=""):
 def hint_for(st, page, items):
     ui = st["ui"]
     if ui["edit"] is not None:
-        return "◀▶ change    ⏎ save    esc cancel"
+        return "■● change    ⏎ save    esc cancel"
     if page == BLE_PAGE and st["ble_detail"]:
-        return "▲▼ page    ◀▶ device    esc back"
+        return "✕▼ page    ■● device    esc back"
     if page == BLE_PAGE:
-        return "▲▼ page   ◀▶ select   ⏎ details"
+        return "✕▼ page   ■● select   ⏎ details"
     if page == WIFI_PAGE and st["wifi"].active:
         return {"confirm": "credentials are only used after ⏎",
-                "connecting": "please wait"}.get(st["wifi"].state, "▲▼ page    esc stop")
+                "connecting": "please wait"}.get(st["wifi"].state, "✕▼ page    esc stop")
     if not items:
-        return "▲▼ page    esc home"
+        return "✕▼ page    esc home"
     if isinstance(items[ui["sel"]], Action):
-        return "▲▼ page   ◀▶ item   hold ⏎ run"
+        return "✕▼ page   ■● item   hold ⏎ run"
     if isinstance(items[ui["sel"]], Toggle):
-        return "▲▼ page   ◀▶ item   ⏎ on/off"
-    return "▲▼ page   ◀▶ item   ⏎ edit"
+        return "✕▼ page   ■● item   ⏎ on/off"
+    return "✕▼ page   ■● item   ⏎ edit"
 
 
 def render(page, st):

@@ -5,7 +5,7 @@ Status dashboard for a Raspberry Pi 3B (Raspberry Pi OS trixie) with a
 
 <img src="docs/panel.png" width="480" alt="The Power page on the panel: network interfaces, then Reboot, Shut down, Update system and Make writable, with the root filesystem shown as read-only">
 
-*The Power page, captured from the panel with `make shot`.*
+*The Power page, as dash.py draws it on the panel.*
 
 ```
 pi-dash/    the app (dash.py, wifiprov.py) and its systemd unit
@@ -55,8 +55,8 @@ On the HAT:
 
 | Button | Normal | While editing a value |
 |---|---|---|
-| R1 / R2 (right, top two) | previous / next page | cancel edit, change page |
-| R3 / R4 (right, bottom two) | previous / next item | decrease / increase |
+| R1 ✕ / R2 ▼ (right, top two) | previous / next page | cancel edit, change page |
+| R3 ■ / R4 ● (right, bottom two) | previous / next item | decrease / increase |
 | Enter (left top) | edit a value; hold 2 s to run an action | save |
 | Esc (left bottom) | back to the first page | cancel |
 
@@ -96,7 +96,7 @@ No HAT EEPROM, and MISO isn't wired, so everything was found by probing.
 |---|---|
 | Display | SPI0 CE0, D/C = GPIO 25, no reset/backlight pin |
 | Left top / bottom button | GPIO 4 (Enter) / GPIO 17 (Esc) |
-| Right buttons, top → bottom | GPIO 5 (▲), 24 (▼), 22 (◀), 23 (▶) |
+| Right buttons, top → bottom, as printed on the HAT | GPIO 5 (✕), 24 (▼), 22 (■), 23 (●); keycodes UP, DOWN, LEFT, RIGHT |
 | IR receiver | GPIO 26, RC-5 |
 
 Buttons are active low and use the Pi's internal pull-ups.

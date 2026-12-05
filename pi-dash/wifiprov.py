@@ -59,14 +59,15 @@ def nmcli(*args, timeout=30):
 
 
 def scan_networks(rescan="auto"):
-    """[(ssid, signal, secured)] strongest first, one entry per SSID, hidden ones left out."""
+    """[(ssid, signal, security)] strongest first, one entry per SSID, hidden ones left out.
+    security is nmcli's text, e.g. "WPA2 WPA3", or "" for an open network."""
     out = nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
                 "ifname", IFACE, "--rescan", rescan).stdout
     best = {}
     for line in out.splitlines():
         f = nm_fields(line)
         if len(f) == 3 and f[0] and f[1].isdigit():
-            ssid, sig, sec = f[0], int(f[1]), int(f[2] not in ("", "--"))
+            ssid, sig, sec = f[0], int(f[1]), "" if f[2] in ("", "--") else f[2]
             if sig > best.get(ssid, (-1, 0))[0]:
                 best[ssid] = (sig, sec)
     return sorted(((s, sig, sec) for s, (sig, sec) in best.items()), key=lambda n: -n[1])
@@ -295,9 +296,10 @@ class WifiProvisioner:
     def _networks_json(self):
         out = []  # as many as fit in one 512-byte attribute value
         for ssid, sig, sec in self.networks:
-            if len(json.dumps(out + [[ssid, sig, sec]]).encode()) > 500:
+            entry = [ssid, sig, int(bool(sec))]
+            if len(json.dumps(out + [entry]).encode()) > 500:
                 break
-            out.append([ssid, sig, sec])
+            out.append(entry)
         return json.dumps(out).encode()
 
     def _scan_loop(self, gen):
@@ -324,15 +326,22 @@ class WifiProvisioner:
         self._set("confirm", ssid=ssid, psk=psk, error="", ip="", saved="")
 
     def _join(self, ssid, psk, gen):
+        # The profile is built explicitly: `nmcli device wifi connect ... name X` fails with
+        # "key-mgmt: property is missing" when a profile X already exists.
         name = f"ble-{ssid}"
         before = profile_uuids(name)
-        scan_networks(rescan="yes")  # connect only finds networks in a recent scan
-        args = ["--wait", "60", "device", "wifi", "connect", ssid, "ifname", IFACE, "name", name]
-        if psk:
-            args += ["password", psk]
-        print(f"wifi: joining {ssid!r}", flush=True)
-        r = nmcli(*args, timeout=90)
-        if r.returncode == 0:
+        sec = dict((s, x) for s, _, x in scan_networks(rescan="yes")).get(ssid, "")
+        args = ["connection", "add", "type", "wifi", "ifname", IFACE, "con-name", name,
+                "ssid", ssid, "connection.autoconnect", "yes"]
+        if psk:  # WPA3-only networks need SAE; wpa-psk covers WPA2 and WPA2/WPA3 mixed
+            mgmt = "sae" if "WPA3" in sec and not re.search(r"WPA[12]", sec) else "wpa-psk"
+            args += ["wifi-sec.key-mgmt", mgmt, "wifi-sec.psk", psk]
+        print(f"wifi: joining {ssid!r} ({sec or 'open'})", flush=True)
+        r = nmcli(*args)
+        new = re.search(r"\(([0-9a-f-]{36})\)", r.stdout)
+        if r.returncode == 0 and new:
+            r = nmcli("--wait", "60", "connection", "up", "uuid", new.group(1), timeout=90)
+        if r.returncode == 0 and new:
             for uuid in before - active_uuids():  # older copies of this profile
                 nmcli("connection", "delete", "uuid", uuid)
             err = persist_network()

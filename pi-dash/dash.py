@@ -3,7 +3,8 @@
 
 Buttons: Up/Left = previous page, Down/Right = next page,
          Enter = toggle auto-rotate (on the Power page: hold 2 s to reboot),
-         Esc = quit.
+         Esc = back to the first page.
+Stop it with Ctrl-C, or `sudo systemctl stop pi-dash` when run as the service.
 Run as root (needs /dev/fb1, /dev/tty1 and exclusive access to the buttons):
     sudo python3 dash.py
 """
@@ -262,9 +263,9 @@ def render(page, st):
         d.ellipse((x - 4, 13, x + 4, 21), fill=ACCENT if i == page else DIM)
     fn(d, st)
     if page == POWER_PAGE:
-        hint = "▲▼ page   hold ⏎ reboot   esc quit"
+        hint = "▲▼ page   hold ⏎ reboot   esc home"
     else:
-        hint = "▲▼ page   ⏎ auto" + (" (on)" if st["auto"] else "") + "   esc quit"
+        hint = "▲▼ page   ⏎ auto" + (" (on)" if st["auto"] else "") + "   esc home"
     d.text((W // 2, H - 4), hint, font=F_SMALL, fill=DIM, anchor="mb")
     return img
 
@@ -357,8 +358,7 @@ def main():
                         elif ev.code == ecodes.KEY_ENTER:
                             st["auto"], last_flip = not st["auto"], time.time()
                         elif ev.code == ecodes.KEY_ESC:
-                            print(f"quit: Esc from {dev.name}", flush=True)
-                            running = False
+                            page, last_flip = 0, time.time()
                 del st["events"][:-50]
     finally:
         for dev in devs:

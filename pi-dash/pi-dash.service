@@ -7,7 +7,7 @@ Type=simple
 # The SPI panel and the button input devices appear a little late in boot.
 ExecStartPre=/bin/sh -c 'for i in $(seq 30); do [ -e /dev/fb1 ] && exit 0; sleep 1; done; exit 1'
 ExecStart=/usr/bin/python3 /home/pi/pi-dash/dash.py
-# Esc on the HAT exits cleanly (status 0) and stays off; crashes are restarted.
+# Crashes are restarted; `systemctl stop pi-dash` stops it until next boot.
 Restart=on-failure
 RestartSec=3
 

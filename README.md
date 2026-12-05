@@ -18,7 +18,8 @@ PI=pi@otherhost ./deploy.sh
 ```
 
 On the HAT: ▲/◀ previous page, ▼/▶ next page, Enter toggles auto-rotate,
-Esc quits (the service stays stopped until `sudo systemctl start pi-dash` or a reboot).
+Esc goes back to the first page. On the Power page, hold Enter for 2 s to reboot.
+Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.
 
 ## The HAT

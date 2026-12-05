@@ -17,6 +17,10 @@ if findmnt -no FSTYPE / | grep -q '^overlay$'; then
     exit 1
 fi
 
+# The boot partition is read-only (fstab); writable only while this script runs.
+mount -o remount,rw "$BOOT"
+trap 'sync; mount -o remount,ro "$BOOT" || echo "warning: $BOOT is still read-write" >&2' EXIT
+
 echo "== packages"
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
     python3-pil python3-evdev python3-bleak fonts-dejavu-core ir-keytable overlayroot
@@ -51,6 +55,13 @@ done
 echo "== pictl (read-only overlay control; 'sudo pictl enable' turns the overlay on)"
 install -m 755 "$HERE/pictl" /usr/local/bin/pictl
 
+echo "== /etc/fstab: mount $BOOT read-only"
+if ! grep -qE "^[^#]*[[:space:]]$BOOT[[:space:]]+vfat[[:space:]]+[^[:space:]]*\bro\b" /etc/fstab; then
+    cp /etc/fstab "/etc/fstab.bak-$STAMP"
+    sed -i -E "s|^([^#][^[:space:]]*[[:space:]]+$BOOT[[:space:]]+vfat[[:space:]]+)([^[:space:]]+)|\1\2,ro|" /etc/fstab
+fi
+grep -E "[[:space:]]$BOOT[[:space:]]" /etc/fstab
+
 echo "== pi-dash service"
 sed "s|/home/pi/pi-dash|$APP_DIR|g" "$APP_DIR/pi-dash.service" \
     > /etc/systemd/system/pi-dash.service
@@ -58,3 +69,4 @@ systemctl daemon-reload
 systemctl enable pi-dash.service
 
 echo "done; reboot to apply boot config (sudo reboot)"
+echo "for power-cut safety afterwards: sudo pictl enable && sudo reboot"

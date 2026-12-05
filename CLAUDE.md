@@ -23,6 +23,9 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 
 - The Pi normally runs read-only for power-cut safety: `/` is a RAM overlay, the SD card's
   root is at `/media/root-ro` (read-only), and every write to `/` is lost at reboot.
+  The boot partition `/boot/firmware` is always read-only (`ro` in fstab, even in writable
+  mode). Use `sudo pictl boot-rw` / `boot-ro` around a manual change. `setup.sh` and
+  `pictl update`, `chroot` and `edit` handle it themselves.
   Check with `pictl mode`, which prints `<now> <next boot>`, each `ro` or `rw`.
 - `./deploy.sh` already handles this: in read-only mode it also writes the files to
   `/media/root-ro`, so a deploy persists.
@@ -31,6 +34,9 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
   `sudo pictl update` runs apt upgrades without leaving read-only mode.
 - Don't test persistence by writing to `/` in read-only mode: it looks fine until the
   next reboot.
+- `overlayroot-chroot` only binds /proc, /run and /sys. Go through `pictl chroot` /
+  `pictl update`, which also bind /dev and the boot partition, so kernel and firmware
+  updates reach the real boot partition.
 
 ## Checking UI changes without looking at the panel
 

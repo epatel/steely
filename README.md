@@ -20,7 +20,7 @@ PI=pi@otherhost ./deploy.sh
 ### Read-only mode
 
 To survive power cuts, the Pi runs with a read-only root (`overlayroot`): writes go
-to RAM and are lost at reboot. `pi-setup/pictl` (installed to `/usr/local/bin`)
+to RAM and are lost at reboot. The boot partition is mounted read-only too. `pi-setup/pictl` (installed to `/usr/local/bin`)
 manages it:
 
 ```sh
@@ -28,6 +28,8 @@ pictl status                       # read-only or writable, now and at next boot
 sudo pictl enable && sudo reboot   # read-only from next boot
 sudo pictl disable && sudo reboot  # writable from next boot (needed for setup.sh)
 sudo pictl update                  # apt upgrade onto the SD card while read-only
+sudo pictl boot-rw / boot-ro       # make /boot/firmware writable for a manual edit, then protect it again
+sudo pictl edit /boot/firmware/config.txt   # does the boot-rw/boot-ro itself
 ```
 
 The Power page on the HAT can also switch modes (*Make read-only* / *Make

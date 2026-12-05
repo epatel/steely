@@ -26,6 +26,27 @@ real_root_rw() {
 
 conf_file() { overlay_active && echo "$CONF_REAL" || echo "$CONF_LIVE"; }
 
+# The boot partition (FAT) is mounted read-only from /etc/fstab and is only made
+# writable for the moment something needs to write to it.
+BOOT=/boot/firmware
+LOWER=/media/root-ro
+boot_is_rw() { findmnt -no OPTIONS "$BOOT" | grep -qE '(^|,)rw(,|$)'; }
+boot_rw() { mount -o remount,rw "$BOOT"; }
+boot_ro() { sync; mount -o remount,ro "$BOOT" 2>/dev/null || echo "warning: $BOOT is still read-write" >&2; }
+
+lower_chroot() {  # run "$@" (default: a shell) in the real root, with /dev and the boot partition
+  # overlayroot-chroot only binds /proc, /run and /sys. Without the boot partition, kernel
+  # and firmware updates would land in the empty $BOOT directory of the root partition.
+  local rc=0
+  boot_rw
+  mount --bind /dev "$LOWER/dev"
+  mount --bind "$BOOT" "$LOWER$BOOT"
+  overlayroot-chroot "$@" || rc=$?
+  umount "$LOWER$BOOT" "$LOWER/dev" 2>/dev/null || true
+  boot_ro
+  return $rc
+}
+
 set_mode() {  # $1 = "tmpfs" (protected) or "" (persistent rw)
   local mode=$1 conf; conf=$(conf_file)
   if overlay_active; then
@@ -59,6 +80,7 @@ cmd_status() {
     df -h / | awk 'NR==2 {printf "Disk: %s of %s used (%s)\n", $3, $2, $5}'
   fi
   echo "Next boot:   $(next_boot_ro && echo 'read-only overlay' || echo 'persistent read-write')"
+  echo "Boot:        $BOOT mounted $(boot_is_rw && echo 'READ-WRITE (pictl boot-ro to protect)' || echo 'read-only')"
   echo
   echo "=== Memory ==="
   free -h | awk 'NR<=2'
@@ -91,12 +113,26 @@ cmd_ro() {
   echo "Real root back to read-only."
 }
 
-cmd_chroot() {
+cmd_chroot() {  # optional command; default is an interactive shell
   require_root
   overlay_active || { echo "Overlay not active; just edit / directly." >&2; return 1; }
-  echo "Dropping into overlayroot-chroot. Changes here persist after reboot."
-  echo "Type 'exit' when done."
-  exec overlayroot-chroot
+  if [[ $# -eq 0 ]]; then
+    echo "Dropping into overlayroot-chroot ($BOOT is writable inside). Changes persist after reboot."
+    echo "Type 'exit' when done."
+  fi
+  lower_chroot "$@"
+}
+
+cmd_boot_rw() {
+  require_root
+  boot_rw
+  echo "$BOOT is writable. Run '$SCRIPT_NAME boot-ro' when done."
+}
+
+cmd_boot_ro() {
+  require_root
+  boot_ro
+  echo "$BOOT is read-only."
 }
 
 cmd_time() {
@@ -121,9 +157,9 @@ cmd_update() {
   # DNS may not resolve inside the chroot (resolv.conf is a runtime symlink);
   # copy the live resolver in first.
   if overlay_active; then
-    mount -o remount,rw /media/root-ro
-    cp -L /etc/resolv.conf /media/root-ro/run/resolv.conf.pictl 2>/dev/null || true
-    overlayroot-chroot bash -c '
+    # /run is bind-mounted into the chroot, so the copy goes to the live /run
+    cp -L /etc/resolv.conf /run/resolv.conf.pictl 2>/dev/null || true
+    lower_chroot bash -c '
       set -e
       [ -s /run/resolv.conf.pictl ] && cat /run/resolv.conf.pictl > /etc/resolv.conf.pictl \
         && mount --bind /etc/resolv.conf.pictl /etc/resolv.conf 2>/dev/null || true
@@ -136,10 +172,12 @@ cmd_update() {
       rm -f /etc/resolv.conf.pictl /run/resolv.conf.pictl
     '
     sync
-    mount -o remount,ro /media/root-ro 2>/dev/null || true
   else
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update && apt-get -y upgrade && apt-get -y autoremove && apt-get clean
+    boot_rw  # kernel and firmware packages write to the boot partition
+    apt-get update && apt-get -y upgrade && apt-get -y autoremove && apt-get clean || rc=$?
+    boot_ro
+    [[ ${rc:-0} -eq 0 ]] || return "$rc"
   fi
   echo
   echo "[3/3] Update complete (changes are persistent)."
@@ -192,7 +230,11 @@ cmd_edit() {
   require_root
   local file="${1:-}"
   [[ -z "$file" ]] && { echo "Usage: $SCRIPT_NAME edit <path>" >&2; return 1; }
-  if overlay_active; then
+  if [[ "$(realpath -m "$file")" == "$BOOT"/* ]]; then  # same partition live and in chroot
+    boot_rw
+    "${EDITOR:-nano}" "$file" || true
+    boot_ro
+  elif overlay_active; then
     overlayroot-chroot "${EDITOR:-nano}" "$file"
   else
     "${EDITOR:-nano}" "$file"
@@ -210,7 +252,9 @@ Overlay / filesystem:
   mode              Print "<now> <next boot>" as ro/rw (for scripts)
   rw                Remount real root read-write at /media/root-ro (no reboot)
   ro                Remount real root read-only again
-  chroot            Open overlayroot-chroot shell for persistent edits
+  chroot [cmd]      Shell (or cmd) in the real root, boot partition writable inside
+  boot-rw           Make the boot partition ($BOOT) writable
+  boot-ro           Make the boot partition read-only again
   disable           Persistent read-write root from next boot
   enable            Restore read-only overlay from next boot
   clean             Free RAM eaten by an apt run inside the overlay
@@ -227,6 +271,7 @@ Examples:
   $SCRIPT_NAME status
   $SCRIPT_NAME update
   $SCRIPT_NAME edit /etc/rc_maps.cfg
+  $SCRIPT_NAME edit /boot/firmware/config.txt
   $SCRIPT_NAME logs
 EOF
 }
@@ -238,6 +283,8 @@ case "$cmd" in
   rw)             cmd_rw "$@" ;;
   ro)             cmd_ro "$@" ;;
   chroot)         cmd_chroot "$@" ;;
+  boot-rw)        cmd_boot_rw ;;
+  boot-ro)        cmd_boot_ro ;;
   disable)        cmd_disable "$@" ;;
   enable)         cmd_enable "$@" ;;
   clean)          cmd_clean "$@" ;;

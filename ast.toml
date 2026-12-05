@@ -1,4 +1,5 @@
 # ast (AI setup tool) config. Commit this file and ast.lock with the project.
+# Declined ai.memention.net patterns: context-cards, known-stack, feature-first, feature-first-advanced, two-tier, project-plan, standing-defaults, code-health
 version = 1
 
 [org]

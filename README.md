@@ -104,3 +104,7 @@ only enabled once something uses it, which is why the console is mapped
 there with `fbcon=map:1`.
 
 Pillow can read RGB565 but not write it, so `dash.py` packs the frames itself.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

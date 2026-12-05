@@ -349,8 +349,13 @@ class WifiProvisioner:
             time.sleep(2)  # DHCP
             state, kw = "connected", {"ip": iface_ip(), "saved": "" if not err else f"not saved: {err}"}
         else:
-            msg = (r.stderr or r.stdout).strip().splitlines()
-            msg = msg[-1].removeprefix("Error: ") if msg else f"nmcli exit {r.returncode}"
+            # nmcli ends with a "Hint: use journalctl ..." line; the reason is the Error: line
+            lines = (r.stderr + "\n" + r.stdout).strip().splitlines()
+            msg = next((l.removeprefix("Error: ") for l in lines if l.startswith("Error:")),
+                       lines[-1] if lines else f"nmcli exit {r.returncode}")
+            msg = msg.removeprefix("Connection activation failed: ")
+            if psk and new and sec and "not be found" not in msg:  # added fine, found, didn't connect
+                msg += " (wrong password?)"
             print(f"wifi: joining {ssid!r} failed: {msg}", flush=True)
             for uuid in profile_uuids(name) - before:  # the profile this attempt added
                 nmcli("connection", "delete", "uuid", uuid)

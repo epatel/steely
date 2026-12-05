@@ -1,6 +1,6 @@
 {
   "org": {
-    "commit": "504b98f2e99523311cd0f51f0ed6adfcb4abe87d",
+    "commit": "cbf6f6277627855a59dcdef8550055c6eabd4924",
     "label": "HEAD",
     "ref": null,
     "repo": "epatel/ast-repo",
@@ -8,13 +8,13 @@
   },
   "sources": {
     "agent-skills": {
-      "commit": "ad8dcb5df1e45b86cd334bd045a834eb76584c82",
-      "label": "v2026.12.05.2",
+      "commit": "366c532c5ecd42ba96378a3b0ec729200985ee65",
+      "label": "v2026.12.06",
       "ref": "latest-tag",
       "repo": "epatel/agent-skills"
     },
     "org": {
-      "commit": "504b98f2e99523311cd0f51f0ed6adfcb4abe87d",
+      "commit": "cbf6f6277627855a59dcdef8550055c6eabd4924",
       "label": "HEAD",
       "ref": null,
       "repo": "."

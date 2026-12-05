@@ -1,0 +1,55 @@
+# steely
+
+Status dashboard (`pi-dash/dash.py`) for a Raspberry Pi 3B with a Lonten 2.2" 320x240
+TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in README.md.
+
+## Working on the Pi
+
+- Access: `ssh pi@192.168.68.63`. Raspberry Pi OS trixie, and `pi` has passwordless sudo.
+- Edit code here, never on the Pi. `./deploy.sh` rsyncs `pi-dash/` and `pi-setup/` to
+  `~` on the Pi and restarts the `pi-dash` service. Use `./deploy.sh --setup` after
+  changing anything in `pi-setup/`.
+- `setup.sh` must stay safe to re-run. Anything installed or configured on the Pi by hand
+  also goes into `pi-setup/`, so a fresh Pi can be rebuilt from this repo.
+- Dependencies come from Debian packages only (`apt`, added to `setup.sh`), not pip.
+- Logs: `journalctl -u pi-dash`. The app prints why it quits or fails.
+- When waiting for a reboot, poll until `/proc/uptime` is small. Don't use a fixed sleep.
+- Don't `pkill -f` a pattern that also appears in your own ssh command line: it kills
+  the ssh session itself. Use `systemctl` or `pkill -x`.
+
+## Checking UI changes without looking at the panel
+
+- Render offline: `import dash` on the Pi, then
+  `dash.render(page, st).save("/tmp/x.png")`. Build `st` the way `main()` does.
+  Copy the PNG back with scp and view it.
+- Screenshot the live panel: read 153600 bytes from `/dev/fb1` and open them with
+  `Image.frombytes("RGB", (320, 240), data, "raw", "BGR;16")`.
+- Button behaviour can only be tested on the device: ask the user to press buttons.
+
+## dash.py
+
+- Pages: `PAGES = [(title, draw_fn, items)]`. Items are either `Action` (run by holding
+  Enter for 2 s) or `Choice` (a setting edited with Enter, R3/R4 and Enter/Esc, saved to
+  `/var/lib/pi-dash/settings.json`). New settings and actions go into `SETTINGS_ITEMS`
+  and `POWER_ITEMS`.
+- Keys: R1/R2 (`KEY_UP`/`KEY_DOWN`) change page, R3/R4 (`KEY_LEFT`/`KEY_RIGHT`) move
+  between items, Enter selects, Esc cancels or goes home. Buttons never quit the app.
+- The BLE scanner (bleak) runs on its own asyncio loop in a thread, and only while the
+  BLE page is showing.
+
+## Gotchas (each cost real debugging time)
+
+- Display: the panel stays white with the stock ILI9341 drivers. It only works through
+  `mipi-dbi-spi` with the init sequence in `pi-setup/make-panel-bin.py`. MISO isn't
+  wired, so nothing can be read back from the panel.
+- Pillow can read RGB565 but not write it. `to_rgb565()` packs the frames itself.
+- The DRM pipe for `/dev/fb1` stays off until a client uses it. `fbcon=map:1` in
+  cmdline.txt puts the console on the panel at boot.
+- Open `/dev/tty1` with `O_NOCTTY` only. Otherwise it becomes the service's controlling
+  terminal, and getty's vhangup() SIGHUPs the app at boot. systemd logs that as a clean
+  stop.
+- `ir-keytable -a` applies every matching line in rc_maps.cfg, not just the first. That's
+  why the gpio-ir overlay uses `rc-map-name=rc-empty`.
+- The onboard WiFi is dead in hardware (`mmc1: Failed to initialize`), while Bluetooth
+  works. The network goes through a USB dongle (`wlan0`, RTL8188EU). Don't change
+  networking without a way back: the Power page can reboot the Pi from the HAT.

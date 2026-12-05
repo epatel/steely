@@ -9,6 +9,8 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 - Edit code here, never on the Pi. `./deploy.sh` rsyncs `pi-dash/` and `pi-setup/` to
   `~` on the Pi and restarts the `pi-dash` service. Use `./deploy.sh --setup` after
   changing anything in `pi-setup/`.
+- `make` lists shortcuts (deploy, web, logs, status, update, reboot, shot). `make deploy`
+  runs `make check` (syntax of the Python and shell scripts) first.
 - `setup.sh` must stay safe to re-run. Anything installed or configured on the Pi by hand
   also goes into `pi-setup/`, so a fresh Pi can be rebuilt from this repo.
 - `pip install` is blocked by a hook. Dependencies come from Debian packages: install

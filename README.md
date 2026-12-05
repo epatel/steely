@@ -8,9 +8,14 @@ pi-dash/    the app (dash.py, wifiprov.py) and its systemd unit
 pi-setup/   everything the Pi needs outside the app; setup.sh applies it
 web/        steely-wifi.html, the Web Bluetooth page for setting the WiFi network
 deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh, --web to publish the page)
+Makefile    shortcuts for the common actions: run `make` to list them
 ```
 
 ## Usage
+
+`make` lists the shortcuts: `make deploy`, `make web`, `make logs`, `make status`,
+`make update`, `make reboot` (waits until the Pi is back), `make shot` (panel screenshot
+to shot.png) and more. They wrap `deploy.sh` and ssh:
 
 ```sh
 ./deploy.sh --setup        # first time on a fresh Pi, then: ssh pi@<host> sudo reboot

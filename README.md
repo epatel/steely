@@ -17,9 +17,18 @@ deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh)
 PI=pi@otherhost ./deploy.sh
 ```
 
-On the HAT: ▲/◀ previous page, ▼/▶ next page, Enter toggles auto-rotate,
-Esc goes back to the first page. On the Power page, hold Enter for 2 s to reboot.
-Stop the dashboard with `sudo systemctl stop pi-dash`.
+On the HAT:
+
+| Button | Normal | While editing a value |
+|---|---|---|
+| R1 / R2 (right, top two) | previous / next page | cancel edit, change page |
+| R3 / R4 (right, bottom two) | previous / next item | decrease / increase |
+| Enter (left top) | edit a value; hold 2 s to run an action | save |
+| Esc (left bottom) | back to the first page | cancel |
+
+Pages: System, CPU, Memory, Buttons, IR Remote, Settings (auto-rotate interval,
+saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
+Reboot, Shut down). Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.
 
 ## The HAT

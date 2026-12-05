@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Tiny status dashboard for the 2.2" 320x240 TFT HAT.
 
-Buttons: Up/Left = previous page, Down/Right = next page,
-         Enter = toggle auto-rotate (on the Power page: hold 2 s to reboot),
-         Esc = back to the first page.
+Buttons: R1/R2 (right, top two)    = previous/next page
+         R3/R4 (right, bottom two) = previous/next item, or change a value while editing
+         Enter (left top)          = edit a value / save it; hold 2 s to run an action
+         Esc (left bottom)         = cancel editing, else back to the first page
 Stop it with Ctrl-C, or `sudo systemctl stop pi-dash` when run as the service.
 Run as root (needs /dev/fb1, /dev/tty1 and exclusive access to the buttons):
     sudo python3 dash.py
 """
 import fcntl
+import json
 import os
 import selectors
 import signal
@@ -24,7 +26,6 @@ FB = "/dev/fb1"
 TTY = "/dev/tty1"
 W, H = 320, 240
 KDSETMODE, KD_TEXT, KD_GRAPHICS = 0x4B3A, 0, 1
-AUTO_SECS = 5
 
 # button@<gpio in hex> -> physical position on the HAT
 BUTTON_NAMES = {"button@4": "L-top", "button@11": "L-bottom", "button@5": "R1",
@@ -214,7 +215,73 @@ def page_ir(d, st):
         d.text((x + 132, y), f"×{n}", font=F_MONO, fill=col, anchor="ra")
 
 
-REBOOT_HOLD = 2.0  # seconds Enter must be held on the Power page
+# ---------- settings (kept across restarts) ----------
+
+SETTINGS_FILE = "/var/lib/pi-dash/settings.json"
+DEFAULT_SETTINGS = {"auto": 0}  # auto-rotate interval in seconds, 0 = off
+
+
+def load_settings():
+    s = dict(DEFAULT_SETTINGS)
+    try:
+        with open(SETTINGS_FILE) as f:
+            s.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_settings(s):
+    try:
+        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(s, f)
+        os.replace(tmp, SETTINGS_FILE)
+    except OSError as e:
+        print(f"settings: {e}", flush=True)
+
+
+# ---------- page items: actions (hold Enter) and choices (edit with R3/R4) ----------
+
+HOLD_SECS = 2.0
+
+
+class Action:
+    def __init__(self, label, cmd, message):
+        self.label, self.cmd, self.message = label, cmd, message
+
+
+class Choice:
+    def __init__(self, key, label, options):
+        self.key, self.label, self.options = key, label, options  # options: [(value, text)]
+
+    def index(self, settings):
+        values = [v for v, _ in self.options]
+        return values.index(settings[self.key]) if settings[self.key] in values else 0
+
+
+def draw_items(d, st, items, y0, row_h=30):
+    ui = st["ui"]
+    for i, item in enumerate(items):
+        y = y0 + i * row_h
+        selected = i == ui["sel"]
+        if selected:
+            d.rounded_rectangle((8, y, W - 8, y + row_h - 4), 6, fill=(30, 45, 70))
+            if isinstance(item, Action) and ui["hold"]:  # hold progress fills the row
+                frac = min(1.0, (time.time() - ui["hold"]) / HOLD_SECS)
+                d.rounded_rectangle((8, y, 8 + max(12, int((W - 16) * frac)), y + row_h - 4),
+                                    6, fill=(120, 90, 20))
+        ty = y + (row_h - 4) // 2
+        d.text((18, ty), item.label, font=F_MED, fill=FG if selected else DIM, anchor="lm")
+        if isinstance(item, Choice):
+            editing = selected and ui["edit"] is not None
+            idx = ui["edit"] if editing else item.index(st["settings"])
+            text = item.options[idx][1]
+            d.text((W - 18, ty), f"◀ {text} ▶" if editing else text, font=F_MED,
+                   fill=ACCENT if editing else FG, anchor="rm")
+        elif selected:
+            d.text((W - 18, ty), "hold ⏎", font=F_SMALL, fill=DIM, anchor="rm")
 
 
 def interfaces():
@@ -228,45 +295,68 @@ def interfaces():
     return rows
 
 
+SETTINGS_ITEMS = [
+    Choice("auto", "Auto-rotate pages", [(0, "Off"), (5, "5 s"), (10, "10 s"), (30, "30 s")]),
+]
+
+POWER_ITEMS = [
+    Action("Reboot", ["systemctl", "reboot"], ("Rebooting…", "")),
+    Action("Shut down", ["systemctl", "poweroff"],
+           ("Shutting down…", "Unplug when the green LED stops")),
+]
+
+
+def page_settings(d, st):
+    draw_items(d, st, SETTINGS_ITEMS, 46)
+
+
 def page_power(d, st):
-    for i, (name, state, ip) in enumerate(interfaces()[:4]):
-        y = 44 + i * 24
+    for i, (name, state, ip) in enumerate(interfaces()[:3]):
+        y = 42 + i * 24
         up = state == "up"
         d.ellipse((14, y + 5, 24, y + 15), fill=OK if up and ip else WARN if up else BAD)
         d.text((32, y), name, font=F_MED, fill=FG)
         d.text((306, y), ip or state, font=F_MED, fill=FG if ip else DIM, anchor="ra")
-    held = time.time() - st["hold"] if st["hold"] else 0
-    d.text((W // 2, 158), "Hold ⏎ for 2 s to reboot", font=F_MED,
-           fill=WARN if held else DIM, anchor="mm")
-    bar(d, 40, 176, 240, 14, held / REBOOT_HOLD, WARN)
+    draw_items(d, st, POWER_ITEMS, 128, row_h=34)
 
 
-PAGES = [("System", page_system), ("CPU", page_cpu), ("Memory", page_memory),
-         ("Buttons", page_input), ("IR Remote", page_ir), ("Power", page_power)]
-POWER_PAGE = len(PAGES) - 1
+# (title, draw function, items)
+PAGES = [("System", page_system, []), ("CPU", page_cpu, []), ("Memory", page_memory, []),
+         ("Buttons", page_input, []), ("IR Remote", page_ir, []),
+         ("Settings", page_settings, SETTINGS_ITEMS), ("Power", page_power, POWER_ITEMS)]
 
 
-def render_message(text):
+def render_message(title, sub=""):
     img = Image.new("RGB", (W, H), BG)
-    ImageDraw.Draw(img).text((W // 2, H // 2), text, font=F_BIG, fill=WARN, anchor="mm")
+    d = ImageDraw.Draw(img)
+    d.text((W // 2, H // 2 - (12 if sub else 0)), title, font=F_BIG, fill=WARN, anchor="mm")
+    if sub:
+        d.text((W // 2, H // 2 + 20), sub, font=F_MED, fill=FG, anchor="mm")
     return img
+
+
+def hint_for(st, items):
+    ui = st["ui"]
+    if ui["edit"] is not None:
+        return "◀▶ change    ⏎ save    esc cancel"
+    if not items:
+        return "▲▼ page    esc home"
+    if isinstance(items[ui["sel"]], Action):
+        return "▲▼ page   ◀▶ item   hold ⏎ run"
+    return "▲▼ page   ◀▶ item   ⏎ edit"
 
 
 def render(page, st):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
-    title, fn = PAGES[page]
+    title, fn, items = PAGES[page]
     d.rectangle((0, 0, W, 34), fill=(25, 32, 45))
     d.text((12, 5), title, font=F_BIG, fill=FG)
     for i in range(len(PAGES)):  # page dots
-        x = W - 16 - (len(PAGES) - 1 - i) * 16
+        x = W - 14 - (len(PAGES) - 1 - i) * 14
         d.ellipse((x - 4, 13, x + 4, 21), fill=ACCENT if i == page else DIM)
     fn(d, st)
-    if page == POWER_PAGE:
-        hint = "▲▼ page   hold ⏎ reboot   esc home"
-    else:
-        hint = "▲▼ page   ⏎ auto" + (" (on)" if st["auto"] else "") + "   esc home"
-    d.text((W // 2, H - 4), hint, font=F_SMALL, fill=DIM, anchor="mb")
+    d.text((W // 2, H - 4), hint_for(st, items), font=F_SMALL, fill=DIM, anchor="mb")
     return img
 
 
@@ -297,6 +387,11 @@ def find_inputs():
     return devs
 
 
+def key_name(code):
+    name = ecodes.KEY.get(code, str(code))
+    return (name[0] if isinstance(name, list) else name).removeprefix("KEY_")
+
+
 def main():
     fb = os.open(FB, os.O_RDWR)
     devs = find_inputs()
@@ -306,10 +401,14 @@ def main():
         dev.grab()  # keep button presses away from the login prompt
         sel.register(dev, selectors.EVENT_READ)
 
-    st = {"cpu": 0.0, "events": [], "auto": False, "ir": IrLog(), "hold": None}
+    st = {"cpu": 0.0, "events": [], "ir": IrLog(), "settings": load_settings(),
+          # sel: selected item on the current page; edit: option index being edited;
+          # hold: when Enter went down on an action
+          "ui": {"sel": 0, "edit": None, "hold": None}}
+    ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True
-    last_flip = last_stats = 0.0
+    last_input = last_stats = 0.0
 
     def stop(signum, _):
         nonlocal running
@@ -319,46 +418,75 @@ def main():
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
+    def go(new_page):
+        nonlocal page
+        page = new_page % len(PAGES)
+        ui.update(sel=0, edit=None, hold=None)
+
     try:
         while running:
             now = time.time()
+            items = PAGES[page][2]
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
-            if st["auto"] and not st["hold"] and now - last_flip >= AUTO_SECS:
-                page, last_flip = (page + 1) % len(PAGES), now
-            if st["hold"] and now - st["hold"] >= REBOOT_HOLD:
-                print("reboot: requested from the Power page", flush=True)
-                os.pwrite(fb, to_rgb565(render_message("Rebooting…")), 0)
-                subprocess.run(["systemctl", "reboot"])
+            auto = st["settings"]["auto"]
+            if auto and ui["edit"] is None and not ui["hold"] and now - last_input >= auto:
+                go(page + 1)
+                last_input, items = now, PAGES[page][2]
+            if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
+                action = items[ui["sel"]]
+                print(f"power: {action.label}", flush=True)
+                os.pwrite(fb, to_rgb565(render_message(*action.message)), 0)
+                subprocess.run(action.cmd)
                 break
             set_console_mode(KD_GRAPHICS)  # re-assert: getty may reset tty1 at boot
             os.pwrite(fb, to_rgb565(render(page, st)), 0)
 
             # redraw quickly while Enter is held so the progress bar moves
-            for key, _ in sel.select(timeout=0.05 if st["hold"] else 1.0):
+            for key, _ in sel.select(timeout=0.05 if ui["hold"] else 1.0):
                 dev = key.fileobj
                 for ev in dev.read():
                     if ev.type == ecodes.EV_MSC and ev.code == ecodes.MSC_SCAN:
                         st["ir"].frame(ev.value)
-                    elif ev.type == ecodes.EV_KEY and ev.code == ecodes.KEY_ENTER and ev.value == 0:
-                        st["hold"] = None  # released early: cancel reboot
-                    elif ev.type == ecodes.EV_KEY and ev.value == 1:
-                        name = ecodes.KEY.get(ev.code, str(ev.code))
-                        name = name[0] if isinstance(name, list) else name
-                        st["events"].append((time.time(),
-                            f"{BUTTON_NAMES.get(dev.name, dev.name)} {name[4:]}"))
-                        if ev.code != ecodes.KEY_ENTER:
-                            st["hold"] = None
-                        if ev.code in (ecodes.KEY_UP, ecodes.KEY_LEFT):
-                            page = (page - 1) % len(PAGES)
-                        elif ev.code in (ecodes.KEY_DOWN, ecodes.KEY_RIGHT):
-                            page = (page + 1) % len(PAGES)
-                        elif ev.code == ecodes.KEY_ENTER and page == POWER_PAGE:
-                            st["hold"] = time.time()
-                        elif ev.code == ecodes.KEY_ENTER:
-                            st["auto"], last_flip = not st["auto"], time.time()
-                        elif ev.code == ecodes.KEY_ESC:
-                            page, last_flip = 0, time.time()
+                        continue
+                    if ev.type != ecodes.EV_KEY:
+                        continue
+                    if ev.value == 0:  # release
+                        if ev.code == ecodes.KEY_ENTER:
+                            ui["hold"] = None  # let go early: cancel the action
+                        continue
+                    if ev.value != 1:
+                        continue
+                    last_input = time.time()
+                    st["events"].append((last_input,
+                                         f"{BUTTON_NAMES.get(dev.name, dev.name)} {key_name(ev.code)}"))
+                    items = PAGES[page][2]
+                    item = items[ui["sel"]] if items else None
+                    if ev.code != ecodes.KEY_ENTER:
+                        ui["hold"] = None
+
+                    if ev.code in (ecodes.KEY_UP, ecodes.KEY_DOWN):        # R1/R2: pages
+                        go(page + (1 if ev.code == ecodes.KEY_DOWN else -1))
+                    elif ev.code in (ecodes.KEY_LEFT, ecodes.KEY_RIGHT):   # R3/R4: items/values
+                        step = 1 if ev.code == ecodes.KEY_RIGHT else -1
+                        if ui["edit"] is not None:
+                            ui["edit"] = max(0, min(len(item.options) - 1, ui["edit"] + step))
+                        elif items:
+                            ui["sel"] = (ui["sel"] + step) % len(items)
+                    elif ev.code == ecodes.KEY_ENTER:
+                        if isinstance(item, Action):
+                            ui["hold"] = last_input
+                        elif isinstance(item, Choice) and ui["edit"] is None:
+                            ui["edit"] = item.index(st["settings"])
+                        elif isinstance(item, Choice):
+                            st["settings"][item.key] = item.options[ui["edit"]][0]
+                            save_settings(st["settings"])
+                            ui["edit"] = None
+                    elif ev.code == ecodes.KEY_ESC:
+                        if ui["edit"] is not None:
+                            ui["edit"] = None
+                        else:
+                            go(0)
                 del st["events"][:-50]
     finally:
         for dev in devs:

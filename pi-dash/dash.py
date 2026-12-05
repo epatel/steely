@@ -12,6 +12,7 @@ Run as root (needs /dev/fb1, /dev/tty1 and exclusive access to the buttons):
 import asyncio
 import fcntl
 import json
+import re
 import os
 import selectors
 import signal
@@ -39,6 +40,7 @@ F_BIG =ImageFont.truetype(FONT_DIR + "DejaVuSans-Bold.ttf", 22)
 F_MED = ImageFont.truetype(FONT_DIR + "DejaVuSans.ttf", 17)
 F_SMALL = ImageFont.truetype(FONT_DIR + "DejaVuSans.ttf", 12)
 F_MONO = ImageFont.truetype(FONT_DIR + "DejaVuSansMono.ttf", 15)
+F_TINY = ImageFont.truetype(FONT_DIR + "DejaVuSansMono.ttf", 11)
 
 BG, FG, DIM, ACCENT = (12, 16, 24), (230, 235, 240), (120, 130, 145), (70, 160, 255)
 OK, WARN, BAD = (80, 200, 120), (240, 190, 60), (235, 80, 70)
@@ -441,8 +443,68 @@ HOLD_SECS = 2.0
 
 
 class Action:
-    def __init__(self, label, cmd, message):
-        self.label, self.cmd, self.message = label, cmd, message
+    """Run by holding Enter. Normal actions (reboot, shut down) show `message` and run
+    `cmd` as the app's last act. Background actions run `cmd` as a Task while the
+    dashboard shows its output, then return to the dashboard."""
+
+    def __init__(self, label, cmd, message=None, background=False):
+        self.label, self.cmd, self.message, self.background = label, cmd, message, background
+
+
+class Task:
+    """A background command (e.g. pictl update) whose output is shown full-screen."""
+
+    def __init__(self, action):
+        self.label, self.start, self.end, self.rc = action.label, time.time(), None, None
+        self.lines = []
+        self.proc = subprocess.Popen(action.cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, text=True, errors="replace")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            line = line.rstrip()
+            if line:
+                self.lines = (self.lines + [line])[-200:]
+                print(f"task: {line}", flush=True)  # full output in journalctl -u pi-dash
+        self.rc, self.end = self.proc.wait(), time.time()
+        print(f"task: {self.label} exited {self.rc}", flush=True)
+
+    @property
+    def done(self):
+        return self.rc is not None
+
+    def summary(self):
+        """(text, colour, follow-up hint) once the task has finished."""
+        if self.rc != 0:
+            return f"Failed (exit {self.rc})", BAD, "Check: journalctl -u pi-dash"
+        counts = [m for l in self.lines if (m := re.match(r"(\d+) upgraded, (\d+) newly installed", l))]
+        if not counts:
+            return "Done", OK, ""
+        up, new = counts[-1].groups()  # the upgrade's line comes after apt update's
+        reboot = any(re.search(r"linux-image|raspi-firmware|initramfs", l) for l in self.lines)
+        return (f"Done: {up} upgraded, {new} new", OK,
+                "Reboot to use the new kernel" if reboot and up != "0" else "")
+
+
+def render_task(task):
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, W, 34), fill=(25, 32, 45))
+    d.text((12, 5), task.label, font=F_BIG, fill=FG)
+    secs = int((task.end or time.time()) - task.start)
+    d.text((W - 12, 17), f"{secs // 60}:{secs % 60:02d}", font=F_MED, fill=DIM, anchor="rm")
+    for i, line in enumerate(task.lines[-11:]):  # live output
+        d.text((8, 40 + i * 14), line[:46], font=F_TINY, fill=DIM)
+    if task.done:
+        text, col, hint = task.summary()
+        d.rectangle((0, 194, W, H), fill=BG)
+        d.text((W // 2, 204), text, font=F_MED, fill=col, anchor="mm")
+        d.text((W // 2, H - 4), hint + ("   " if hint else "") + "⏎/esc close",
+               font=F_SMALL, fill=DIM, anchor="mb")
+    else:
+        d.text((W // 2, H - 4), "Running… don't unplug", font=F_SMALL, fill=WARN, anchor="mb")
+    return img
 
 
 class Choice:
@@ -499,14 +561,16 @@ MAKE_RO = Action("Make read-only", ["sh", "-c", "pictl enable && systemctl reboo
                  ("Rebooting read-only…", "Safe to unplug once it is back"))
 MAKE_RW = Action("Make writable", ["sh", "-c", "pictl disable && systemctl reboot"],
                  ("Rebooting writable…", "Changes persist until made read-only"))
+UPDATE = Action("Update system", ["pictl", "update"], background=True)
 
 
 def power_items():
-    """Reboot, Shut down, and a switch to the other filesystem mode (if pictl exists)."""
+    """Reboot, Shut down, and (if pictl exists) Update system and a switch to the
+    other filesystem mode."""
     mode = fs_mode()
     if not mode:
         return [REBOOT, SHUTDOWN]
-    return [REBOOT, SHUTDOWN, MAKE_RW if mode[1] == "ro" else MAKE_RO]
+    return [REBOOT, SHUTDOWN, UPDATE, MAKE_RW if mode[1] == "ro" else MAKE_RO]
 
 
 def page_settings(d, st):
@@ -520,11 +584,11 @@ def page_power(d, st):
         d.ellipse((14, y + 5, 24, y + 15), fill=OK if up and ip else WARN if up else BAD)
         d.text((32, y), name, font=F_MED, fill=FG)
         d.text((306, y), ip or state, font=F_MED, fill=FG if ip else DIM, anchor="ra")
-    draw_items(d, st, power_items(), 92, row_h=32)
+    draw_items(d, st, power_items(), 88, row_h=28)
     mode = fs_mode()
     if mode:
         now_txt = "read-only" if mode[0] == "ro" else "writable"
-        d.text((W // 2, 202), f"Root filesystem: {now_txt}", font=F_SMALL,
+        d.text((W // 2, 209), f"Root filesystem: {now_txt}", font=F_SMALL,
                fill=OK if mode[0] == "ro" else WARN, anchor="mm")
 
 
@@ -627,7 +691,8 @@ def main():
           "ui": {"sel": 0, "edit": None, "hold": None},
           # ble_addr: selected device (follows the device as the list re-sorts);
           # ble_detail: its detail view is open; ble_rows: list order as last drawn
-          "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": []}
+          "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": [],
+          "task": None}  # running/finished background Task, shown instead of the pages
     ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True
@@ -658,21 +723,27 @@ def main():
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
             auto = st["settings"]["auto"]
-            busy = ui["edit"] is not None or ui["hold"] or st["ble_detail"]
+            busy = ui["edit"] is not None or ui["hold"] or st["ble_detail"] or st["task"]
             if auto and not busy and now - last_input >= auto:
                 go(page + 1)
                 last_input, items = now, page_items(page)
             if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
                 action = items[ui["sel"]]
+                ui["hold"] = None
                 print(f"power: {action.label}", flush=True)
-                os.pwrite(fb, to_rgb565(render_message(*action.message)), 0)
-                subprocess.run(action.cmd)
-                break
+                if action.background:
+                    st["task"] = Task(action)
+                else:
+                    os.pwrite(fb, to_rgb565(render_message(*action.message)), 0)
+                    subprocess.run(action.cmd)
+                    break
             set_console_mode(KD_GRAPHICS)  # re-assert: getty may reset tty1 at boot
-            os.pwrite(fb, to_rgb565(render(page, st)), 0)
+            frame = render_task(st["task"]) if st["task"] else render(page, st)
+            os.pwrite(fb, to_rgb565(frame), 0)
 
-            # redraw quickly while Enter is held so the progress bar moves
-            for key, _ in sel.select(timeout=0.05 if ui["hold"] else 1.0):
+            # redraw quickly while Enter is held (progress bar) or a task runs (output)
+            timeout = 0.05 if ui["hold"] else 0.5 if st["task"] and not st["task"].done else 1.0
+            for key, _ in sel.select(timeout=timeout):
                 dev = key.fileobj
                 for ev in dev.read():
                     if ev.type == ecodes.EV_MSC and ev.code == ecodes.MSC_SCAN:
@@ -685,6 +756,10 @@ def main():
                             ui["hold"] = None  # let go early: cancel the action
                         continue
                     if ev.value != 1:
+                        continue
+                    if st["task"]:  # task screen: ignore buttons until done, then close
+                        if st["task"].done and ev.code in (ecodes.KEY_ENTER, ecodes.KEY_ESC):
+                            st["task"] = None
                         continue
                     last_input = time.time()
                     st["events"].append((last_input,

@@ -9,6 +9,7 @@ Stop it with Ctrl-C, or `sudo systemctl stop pi-dash` when run as the service.
 Run as root (needs /dev/fb1, /dev/tty1 and exclusive access to the buttons):
     sudo python3 dash.py
 """
+import asyncio
 import fcntl
 import json
 import os
@@ -16,6 +17,7 @@ import selectors
 import signal
 import socket
 import subprocess
+import threading
 import time
 
 import evdev
@@ -215,6 +217,99 @@ def page_ir(d, st):
         d.text((x + 132, y), f"×{n}", font=F_MONO, fill=col, anchor="ra")
 
 
+# ---------- BLE scanner (bleak runs on its own asyncio loop in a thread) ----------
+
+# Bluetooth SIG company IDs for devices that don't advertise a name
+COMPANIES = {0x004C: "Apple", 0x0006: "Microsoft", 0x0075: "Samsung", 0x00E0: "Google",
+             0x0087: "Garmin", 0x0157: "Huami", 0x038F: "Xiaomi", 0x0059: "Nordic",
+             0x02E5: "Espressif", 0x0171: "Amazon", 0x01DA: "Logitech", 0x000F: "Broadcom"}
+BLE_MAX_AGE = 60  # forget devices not heard from for this long
+
+
+class BleScanner:
+    def __init__(self):
+        self.devices = {}  # address -> {"name", "rssi", "seen"}
+        self.lock = threading.Lock()
+        self.error = ""
+        self.running = False
+        self._scanner = None
+        self._loop = asyncio.new_event_loop()
+        threading.Thread(target=self._loop.run_forever, daemon=True).start()
+
+    def _found(self, dev, adv):
+        label = adv.local_name
+        if not label and adv.manufacturer_data:
+            cid = next(iter(adv.manufacturer_data))
+            label = COMPANIES.get(cid, f"mfr 0x{cid:04x}")
+        with self.lock:
+            prev = self.devices.get(dev.address, {})
+            self.devices[dev.address] = {"name": label or prev.get("name") or "",
+                                         "rssi": adv.rssi, "seen": time.time()}
+
+    async def _start(self):
+        from bleak import BleakScanner  # imported lazily: only needed on this page
+        try:
+            subprocess.run(["bluetoothctl", "power", "on"], capture_output=True, timeout=5)
+            self._scanner = BleakScanner(detection_callback=self._found)
+            await self._scanner.start()
+            self.error = ""
+        except Exception as e:  # adapter off/blocked, bluetoothd down, ...
+            self._scanner, self.error = None, str(e) or type(e).__name__
+            print(f"ble: {self.error}", flush=True)
+
+    async def _stop(self):
+        if self._scanner:
+            try:
+                await self._scanner.stop()
+            except Exception:
+                pass
+            self._scanner = None
+
+    def start(self):
+        if not self.running:
+            self.running = True
+            asyncio.run_coroutine_threadsafe(self._start(), self._loop)
+
+    def stop(self):
+        if self.running:
+            self.running = False
+            asyncio.run_coroutine_threadsafe(self._stop(), self._loop)
+
+    def snapshot(self):
+        """[(address, name, rssi, age)] strongest first, dropping stale devices."""
+        now = time.time()
+        with self.lock:
+            for a in [a for a, d in self.devices.items() if now - d["seen"] > BLE_MAX_AGE]:
+                del self.devices[a]
+            rows = [(a, d["name"], d["rssi"], now - d["seen"]) for a, d in self.devices.items()]
+        return sorted(rows, key=lambda r: -r[2])
+
+
+BLE_ROWS = 7
+
+
+def page_ble(d, st):
+    ble = st["ble"]
+    rows = ble.snapshot()
+    st["ble_count"] = len(rows)
+    selected = min(st["ble_sel"], max(0, len(rows) - 1))
+    status = ble.error[:40] if ble.error else f"{len(rows)} devices · scanning"
+    d.text((14, 40), status, font=F_SMALL, fill=BAD if ble.error else DIM)
+    if rows:
+        d.text((306, 40), rows[selected][0], font=F_SMALL, fill=DIM, anchor="ra")
+    first = max(0, min(selected - BLE_ROWS // 2, len(rows) - BLE_ROWS))
+    for i, (addr, name, rssi, age) in enumerate(rows[first:first + BLE_ROWS]):
+        y = 58 + i * 22
+        sel = first + i == selected
+        if sel:
+            d.rounded_rectangle((8, y - 1, W - 8, y + 20), 5, fill=(30, 45, 70))
+        col = FG if sel else DIM if age > 10 else (200, 205, 215)
+        d.text((14, y + 10), (name or addr)[:17], font=F_MONO, fill=col, anchor="lm")
+        frac = (rssi + 100) / 60  # -100 dBm .. -40 dBm
+        bar(d, 190, y + 5, 64, 10, frac, level(1 - frac, 0.5, 0.75))
+        d.text((306, y + 10), f"{rssi}", font=F_MONO, fill=col, anchor="rm")
+
+
 # ---------- settings (kept across restarts) ----------
 
 SETTINGS_FILE = "/var/lib/pi-dash/settings.json"
@@ -322,8 +417,9 @@ def page_power(d, st):
 
 # (title, draw function, items)
 PAGES = [("System", page_system, []), ("CPU", page_cpu, []), ("Memory", page_memory, []),
-         ("Buttons", page_input, []), ("IR Remote", page_ir, []),
+         ("Buttons", page_input, []), ("IR Remote", page_ir, []), ("BLE", page_ble, []),
          ("Settings", page_settings, SETTINGS_ITEMS), ("Power", page_power, POWER_ITEMS)]
+BLE_PAGE = [p[0] for p in PAGES].index("BLE")
 
 
 def render_message(title, sub=""):
@@ -335,10 +431,12 @@ def render_message(title, sub=""):
     return img
 
 
-def hint_for(st, items):
+def hint_for(st, page, items):
     ui = st["ui"]
     if ui["edit"] is not None:
         return "◀▶ change    ⏎ save    esc cancel"
+    if page == BLE_PAGE:
+        return "▲▼ page    ◀▶ scroll    esc home"
     if not items:
         return "▲▼ page    esc home"
     if isinstance(items[ui["sel"]], Action):
@@ -356,7 +454,7 @@ def render(page, st):
         x = W - 14 - (len(PAGES) - 1 - i) * 14
         d.ellipse((x - 4, 13, x + 4, 21), fill=ACCENT if i == page else DIM)
     fn(d, st)
-    d.text((W // 2, H - 4), hint_for(st, items), font=F_SMALL, fill=DIM, anchor="mb")
+    d.text((W // 2, H - 4), hint_for(st, page, items), font=F_SMALL, fill=DIM, anchor="mb")
     return img
 
 
@@ -404,7 +502,8 @@ def main():
     st = {"cpu": 0.0, "events": [], "ir": IrLog(), "settings": load_settings(),
           # sel: selected item on the current page; edit: option index being edited;
           # hold: when Enter went down on an action
-          "ui": {"sel": 0, "edit": None, "hold": None}}
+          "ui": {"sel": 0, "edit": None, "hold": None},
+          "ble": BleScanner(), "ble_sel": 0, "ble_count": 0}
     ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True
@@ -422,6 +521,11 @@ def main():
         nonlocal page
         page = new_page % len(PAGES)
         ui.update(sel=0, edit=None, hold=None)
+        if page == BLE_PAGE:  # only scan while the page is showing
+            st["ble_sel"] = 0
+            st["ble"].start()
+        else:
+            st["ble"].stop()
 
     try:
         while running:
@@ -473,6 +577,8 @@ def main():
                             ui["edit"] = max(0, min(len(item.options) - 1, ui["edit"] + step))
                         elif items:
                             ui["sel"] = (ui["sel"] + step) % len(items)
+                        elif page == BLE_PAGE:
+                            st["ble_sel"] = max(0, min(st["ble_count"] - 1, st["ble_sel"] + step))
                     elif ev.code == ecodes.KEY_ENTER:
                         if isinstance(item, Action):
                             ui["hold"] = last_input
@@ -494,6 +600,7 @@ def main():
                 dev.ungrab()
             except OSError:
                 pass
+        st["ble"].stop()
         set_console_mode(KD_TEXT)  # hand the screen back to the console
         os.close(fb)
 

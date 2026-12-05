@@ -14,7 +14,7 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 
 echo "== packages"
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    python3-pil python3-evdev fonts-dejavu-core ir-keytable
+    python3-pil python3-evdev python3-bleak fonts-dejavu-core ir-keytable
 
 echo "== panel init firmware"
 python3 "$HERE/make-panel-bin.py" /lib/firmware/panel.bin
@@ -37,6 +37,11 @@ if ! grep -q 'hat-rc5.toml' /etc/rc_maps.cfg; then
     cp /etc/rc_maps.cfg "/etc/rc_maps.cfg.bak-$STAMP"
     sed -i '1i gpio_ir_recv\t*\t/etc/rc_keymaps/hat-rc5.toml' /etc/rc_maps.cfg
 fi
+
+echo "== Bluetooth: lift the default soft block (systemd-rfkill keeps it across boots)"
+for r in /sys/class/rfkill/rfkill*; do
+    if [ "$(cat "$r/type")" = bluetooth ]; then echo 0 > "$r/soft"; fi
+done
 
 echo "== pi-dash service"
 sed "s|/home/pi/pi-dash|$APP_DIR|g" "$APP_DIR/pi-dash.service" \

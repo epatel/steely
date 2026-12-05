@@ -11,11 +11,12 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
   changing anything in `pi-setup/`.
 - `setup.sh` must stay safe to re-run. Anything installed or configured on the Pi by hand
   also goes into `pi-setup/`, so a fresh Pi can be rebuilt from this repo.
-- Dependencies come from Debian packages only (`apt`, added to `setup.sh`), not pip.
+- `pip install` is blocked by a hook. Dependencies come from Debian packages: install
+  them with `apt` and add them to `setup.sh`.
 - Logs: `journalctl -u pi-dash`. The app prints why it quits or fails.
 - When waiting for a reboot, poll until `/proc/uptime` is small. Don't use a fixed sleep.
-- Don't `pkill -f` a pattern that also appears in your own ssh command line: it kills
-  the ssh session itself. Use `systemctl` or `pkill -x`.
+- `pkill -f` is blocked by a hook, because its pattern also matches the shell running it.
+  Use `systemctl` or `pkill -x`.
 
 ## Checking UI changes without looking at the panel
 

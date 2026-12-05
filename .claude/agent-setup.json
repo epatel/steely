@@ -1,0 +1,13 @@
+{
+  "source": "https://ai.memention.net/setup",
+  "version": "2026-12-05",
+  "updated": "2026-12-05",
+  "applied": ["hooks-over-prose", "skill:double-check"],
+  "declined": ["context-cards", "known-stack", "feature-first", "feature-first-advanced",
+               "two-tier", "project-plan", "standing-defaults", "code-health"],
+  "copied": {},
+  "skills_release": "v2026.12.05",
+  "tools": {
+    "python3": { "pattern": "hooks-over-prose", "form": "existing" }
+  }
+}

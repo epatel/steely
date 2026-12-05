@@ -2,7 +2,8 @@
 """Tiny status dashboard for the 2.2" 320x240 TFT HAT.
 
 Buttons: Up/Left = previous page, Down/Right = next page,
-         Enter = toggle auto-rotate, Esc = quit.
+         Enter = toggle auto-rotate (on the Power page: hold 2 s to reboot),
+         Esc = quit.
 Run as root (needs /dev/fb1, /dev/tty1 and exclusive access to the buttons):
     sudo python3 dash.py
 """
@@ -212,8 +213,42 @@ def page_ir(d, st):
         d.text((x + 132, y), f"×{n}", font=F_MONO, fill=col, anchor="ra")
 
 
+REBOOT_HOLD = 2.0  # seconds Enter must be held on the Power page
+
+
+def interfaces():
+    """[(name, state, ipv4 or '')] for every interface except lo."""
+    out = subprocess.run(["ip", "-br", "-4", "addr"], capture_output=True, text=True).stdout
+    addrs = {l.split()[0]: l.split()[2].split("/")[0] for l in out.splitlines() if len(l.split()) > 2}
+    rows = []
+    for name in sorted(os.listdir("/sys/class/net")):
+        if name != "lo":
+            rows.append((name, read(f"/sys/class/net/{name}/operstate", "?"), addrs.get(name, "")))
+    return rows
+
+
+def page_power(d, st):
+    for i, (name, state, ip) in enumerate(interfaces()[:4]):
+        y = 44 + i * 24
+        up = state == "up"
+        d.ellipse((14, y + 5, 24, y + 15), fill=OK if up and ip else WARN if up else BAD)
+        d.text((32, y), name, font=F_MED, fill=FG)
+        d.text((306, y), ip or state, font=F_MED, fill=FG if ip else DIM, anchor="ra")
+    held = time.time() - st["hold"] if st["hold"] else 0
+    d.text((W // 2, 158), "Hold ⏎ for 2 s to reboot", font=F_MED,
+           fill=WARN if held else DIM, anchor="mm")
+    bar(d, 40, 176, 240, 14, held / REBOOT_HOLD, WARN)
+
+
 PAGES = [("System", page_system), ("CPU", page_cpu), ("Memory", page_memory),
-         ("Buttons", page_input),("IR Remote", page_ir)]
+         ("Buttons", page_input), ("IR Remote", page_ir), ("Power", page_power)]
+POWER_PAGE = len(PAGES) - 1
+
+
+def render_message(text):
+    img = Image.new("RGB", (W, H), BG)
+    ImageDraw.Draw(img).text((W // 2, H // 2), text, font=F_BIG, fill=WARN, anchor="mm")
+    return img
 
 
 def render(page, st):
@@ -226,7 +261,10 @@ def render(page, st):
         x = W - 16 - (len(PAGES) - 1 - i) * 16
         d.ellipse((x - 4, 13, x + 4, 21), fill=ACCENT if i == page else DIM)
     fn(d, st)
-    hint = "▲▼ page   ⏎ auto" + (" (on)" if st["auto"] else "") + "   esc quit"
+    if page == POWER_PAGE:
+        hint = "▲▼ page   hold ⏎ reboot   esc quit"
+    else:
+        hint = "▲▼ page   ⏎ auto" + (" (on)" if st["auto"] else "") + "   esc quit"
     d.text((W // 2, H - 4), hint, font=F_SMALL, fill=DIM, anchor="mb")
     return img
 
@@ -267,7 +305,7 @@ def main():
         dev.grab()  # keep button presses away from the login prompt
         sel.register(dev, selectors.EVENT_READ)
 
-    st = {"cpu": 0.0, "events": [], "auto": False, "ir": IrLog()}
+    st = {"cpu": 0.0, "events": [], "auto": False, "ir": IrLog(), "hold": None}
     cpu = Cpu()
     page, running = 0, True
     last_flip = last_stats = 0.0
@@ -285,25 +323,37 @@ def main():
             now = time.time()
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
-            if st["auto"] and now - last_flip >= AUTO_SECS:
+            if st["auto"] and not st["hold"] and now - last_flip >= AUTO_SECS:
                 page, last_flip = (page + 1) % len(PAGES), now
+            if st["hold"] and now - st["hold"] >= REBOOT_HOLD:
+                print("reboot: requested from the Power page", flush=True)
+                os.pwrite(fb, to_rgb565(render_message("Rebooting…")), 0)
+                subprocess.run(["systemctl", "reboot"])
+                break
             set_console_mode(KD_GRAPHICS)  # re-assert: getty may reset tty1 at boot
             os.pwrite(fb, to_rgb565(render(page, st)), 0)
 
-            for key, _ in sel.select(timeout=1.0):
+            # redraw quickly while Enter is held so the progress bar moves
+            for key, _ in sel.select(timeout=0.05 if st["hold"] else 1.0):
                 dev = key.fileobj
                 for ev in dev.read():
                     if ev.type == ecodes.EV_MSC and ev.code == ecodes.MSC_SCAN:
                         st["ir"].frame(ev.value)
+                    elif ev.type == ecodes.EV_KEY and ev.code == ecodes.KEY_ENTER and ev.value == 0:
+                        st["hold"] = None  # released early: cancel reboot
                     elif ev.type == ecodes.EV_KEY and ev.value == 1:
                         name = ecodes.KEY.get(ev.code, str(ev.code))
                         name = name[0] if isinstance(name, list) else name
                         st["events"].append((time.time(),
                             f"{BUTTON_NAMES.get(dev.name, dev.name)} {name[4:]}"))
+                        if ev.code != ecodes.KEY_ENTER:
+                            st["hold"] = None
                         if ev.code in (ecodes.KEY_UP, ecodes.KEY_LEFT):
                             page = (page - 1) % len(PAGES)
                         elif ev.code in (ecodes.KEY_DOWN, ecodes.KEY_RIGHT):
                             page = (page + 1) % len(PAGES)
+                        elif ev.code == ecodes.KEY_ENTER and page == POWER_PAGE:
+                            st["hold"] = time.time()
                         elif ev.code == ecodes.KEY_ENTER:
                             st["auto"], last_flip = not st["auto"], time.time()
                         elif ev.code == ecodes.KEY_ESC:

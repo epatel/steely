@@ -1,0 +1,43 @@
+# steely
+
+Status dashboard for a Raspberry Pi 3B (Raspberry Pi OS trixie) with a
+**Lonten 2.2" 320x240 TFT HAT** (6 buttons + IR receiver).
+
+```
+pi-dash/    the app (dash.py) and its systemd unit
+pi-setup/   everything the Pi needs outside the app; setup.sh applies it
+deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh)
+```
+
+## Usage
+
+```sh
+./deploy.sh --setup        # first time on a fresh Pi, then: ssh pi@<host> sudo reboot
+./deploy.sh                # after changing the app
+PI=pi@otherhost ./deploy.sh
+```
+
+On the HAT: ▲/◀ previous page, ▼/▶ next page, Enter toggles auto-rotate,
+Esc quits (the service stays stopped until `sudo systemctl start pi-dash` or a reboot).
+Logs: `journalctl -u pi-dash`.
+
+## The HAT
+
+No HAT EEPROM, and MISO isn't wired, so everything was found by probing.
+
+| Part | Connection |
+|---|---|
+| Display | SPI0 CE0, D/C = GPIO 25, no reset/backlight pin |
+| Left top / bottom button | GPIO 4 (Enter) / GPIO 17 (Esc) |
+| Right buttons, top → bottom | GPIO 5 (▲), 24 (▼), 22 (◀), 23 (▶) |
+| IR receiver | GPIO 26, RC-5 |
+
+Buttons are active low and use the Pi's internal pull-ups.
+
+The panel stays white with the stock ILI9341 drivers (`pitft22` overlay,
+fbtft `ili9341`). It works with `mipi-dbi-spi` and the minimal init sequence
+in `pi-setup/make-panel-bin.py`, and shows up as `/dev/fb1`. The DRM pipe is
+only enabled once something uses it, which is why the console is mapped
+there with `fbcon=map:1`.
+
+Pillow can read RGB565 but not write it, so `dash.py` packs the frames itself.

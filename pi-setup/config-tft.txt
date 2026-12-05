@@ -1,0 +1,15 @@
+# >>> pi-dash TFT HAT >>>
+# Lonten 2.2" 320x240 TFT HAT: SPI0 CE0, DC=GPIO25, init in /lib/firmware/panel.bin
+dtparam=spi=on
+dtoverlay=mipi-dbi-spi,spi0-0,speed=32000000,write-only
+dtparam=width=320,height=240,dc-gpio=25
+# Buttons (active low, internal pull-up)
+dtoverlay=gpio-key,gpio=4,active_low=1,gpio_pull=up,keycode=28,label="L-top"
+dtoverlay=gpio-key,gpio=17,active_low=1,gpio_pull=up,keycode=1,label="L-bottom"
+dtoverlay=gpio-key,gpio=5,active_low=1,gpio_pull=up,keycode=103,label="R1"
+dtoverlay=gpio-key,gpio=24,active_low=1,gpio_pull=up,keycode=108,label="R2"
+dtoverlay=gpio-key,gpio=22,active_low=1,gpio_pull=up,keycode=105,label="R3"
+dtoverlay=gpio-key,gpio=23,active_low=1,gpio_pull=up,keycode=106,label="R4"
+# IR receiver; rc-empty so the default RC-6 MCE keymap isn't loaded too
+dtoverlay=gpio-ir,gpio_pin=26,rc-map-name=rc-empty
+# <<< pi-dash TFT HAT <<<

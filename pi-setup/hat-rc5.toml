@@ -1,0 +1,3 @@
+[[protocols]]
+name = "hat-rc5"
+protocol = "rc5"

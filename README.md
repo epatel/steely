@@ -57,7 +57,7 @@ device, Enter opens its detail view with a 60 s signal graph, Esc goes back), Wi
 below), Settings (auto-rotate interval,
 saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
 Reboot, Shut down, Update system, switch read-only/writable). Update system runs
-`pictl update` in the background and shows its output and a summary on the screen. Stop the dashboard with `sudo systemctl stop pi-dash`.
+`pictl update` in the background and shows its output and a summary on the screen, which always suggests a reboot (running programs keep the old versions until then). Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.
 
 ### Setting the WiFi network over Bluetooth

@@ -483,13 +483,15 @@ class Task:
         """(text, colour, follow-up hint) once the task has finished."""
         if self.rc != 0:
             return f"Failed (exit {self.rc})", BAD, "Check: journalctl -u pi-dash"
+        # Always suggest a reboot: the update goes to the SD card underneath the RAM
+        # overlay, and running programs keep the old versions until the next boot.
         counts = [m for l in self.lines if (m := re.match(r"(\d+) upgraded, (\d+) newly installed", l))]
         if not counts:
-            return "Done", OK, ""
+            return "Done", OK, "Reboot to use the updates"
         up, new = counts[-1].groups()  # the upgrade's line comes after apt update's
-        reboot = any(re.search(r"linux-image|raspi-firmware|initramfs", l) for l in self.lines)
+        kernel = any(re.search(r"linux-image|raspi-firmware|initramfs", l) for l in self.lines)
         return (f"Done: {up} upgraded, {new} new", OK,
-                "Reboot to use the new kernel" if reboot and up != "0" else "")
+                "Reboot to use the new kernel" if kernel and up != "0" else "Reboot to use the updates")
 
 
 def render_task(task):

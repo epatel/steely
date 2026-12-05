@@ -3,6 +3,10 @@
 Status dashboard for a Raspberry Pi 3B (Raspberry Pi OS trixie) with a
 **Lonten 2.2" 320x240 TFT HAT** (6 buttons + IR receiver).
 
+<img src="docs/panel.png" width="480" alt="The Power page on the panel: network interfaces, then Reboot, Shut down, Update system and Make writable, with the root filesystem shown as read-only">
+
+*The Power page, captured from the panel with `make shot`.*
+
 ```
 pi-dash/    the app (dash.py, wifiprov.py) and its systemd unit
 pi-setup/   everything the Pi needs outside the app; setup.sh applies it

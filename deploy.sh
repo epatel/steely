@@ -7,7 +7,7 @@
 # When the Pi runs the read-only overlay (pictl), the files are also written to the
 # real root under /media/root-ro so the deploy survives a reboot.
 set -eu
-PI=${PI:-pi@192.168.68.63}
+PI=${PI:-pi@steely.local}
 cd "$(dirname "$0")"
 
 # --delete: both directories belong to this repo, so files removed here go there too

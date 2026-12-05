@@ -5,7 +5,7 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 
 ## Working on the Pi
 
-- Access: `ssh pi@192.168.68.63`. Raspberry Pi OS trixie, and `pi` has passwordless sudo.
+- Access: `ssh pi@steely.local` (mDNS; the DHCP address changes, it has been .63 and .77). Raspberry Pi OS trixie, and `pi` has passwordless sudo.
 - Edit code here, never on the Pi. `./deploy.sh` rsyncs `pi-dash/` and `pi-setup/` to
   `~` on the Pi and restarts the `pi-dash` service. Use `./deploy.sh --setup` after
   changing anything in `pi-setup/`.

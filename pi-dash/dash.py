@@ -128,13 +128,38 @@ def labeled_bar(d, y, label, value_txt, frac, color):
 
 # ---------- pages ----------
 
+_fs_cache = (0.0, None)
+
+
+def fs_mode():
+    """(now, next_boot), each "ro" or "rw", from `pictl mode`; None without pictl.
+    Cached for 2 s: it is asked for several times per frame."""
+    global _fs_cache
+    t, mode = _fs_cache
+    if time.time() - t > 2:
+        try:
+            out = subprocess.run(["pictl", "mode"], capture_output=True, text=True, timeout=5)
+            mode = tuple(out.stdout.split()) if out.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            mode = None
+        _fs_cache = (time.time(), mode if mode and len(mode) == 2 else None)
+    return _fs_cache[1]
+
+
 def page_system(d, st):
+    mode = fs_mode()
+    root = "unknown"
+    if mode:
+        root = "read-only" if mode[0] == "ro" else "writable"
+        if mode[1] != mode[0]:
+            root += f" → {'read-only' if mode[1] == 'ro' else 'writable'} at boot"
     rows = [("Host", socket.gethostname()), ("IP", ip_addr()),
-            ("Uptime", uptime()), ("Kernel", os.uname().release.split("+")[0])]
+            ("Uptime", uptime()), ("Kernel", os.uname().release.split("+")[0]), ("Root", root)]
     for i, (k, v) in enumerate(rows):
-        y = 48 + i * 40
+        y = 44 + i * 34
         d.text((14, y), k, font=F_MED, fill=DIM)
-        d.text((100, y), v, font=F_MED, fill=FG)
+        col = OK if v == "read-only" else WARN if k == "Root" else FG
+        d.text((100, y), v, font=F_MED, fill=col)
 
 
 def page_cpu(d, st):
@@ -467,11 +492,21 @@ SETTINGS_ITEMS = [
     Choice("auto", "Auto-rotate pages", [(0, "Off"), (5, "5 s"), (10, "10 s"), (30, "30 s")]),
 ]
 
-POWER_ITEMS = [
-    Action("Reboot", ["systemctl", "reboot"], ("Rebooting…", "")),
-    Action("Shut down", ["systemctl", "poweroff"],
-           ("Shutting down…", "Unplug when the green LED stops")),
-]
+REBOOT = Action("Reboot", ["systemctl", "reboot"], ("Rebooting…", ""))
+SHUTDOWN = Action("Shut down", ["systemctl", "poweroff"],
+                  ("Shutting down…", "Unplug when the green LED stops"))
+MAKE_RO = Action("Make read-only", ["sh", "-c", "pictl enable && systemctl reboot"],
+                 ("Rebooting read-only…", "Safe to unplug once it is back"))
+MAKE_RW = Action("Make writable", ["sh", "-c", "pictl disable && systemctl reboot"],
+                 ("Rebooting writable…", "Changes persist until made read-only"))
+
+
+def power_items():
+    """Reboot, Shut down, and a switch to the other filesystem mode (if pictl exists)."""
+    mode = fs_mode()
+    if not mode:
+        return [REBOOT, SHUTDOWN]
+    return [REBOOT, SHUTDOWN, MAKE_RW if mode[1] == "ro" else MAKE_RO]
 
 
 def page_settings(d, st):
@@ -479,20 +514,31 @@ def page_settings(d, st):
 
 
 def page_power(d, st):
-    for i, (name, state, ip) in enumerate(interfaces()[:3]):
-        y = 42 + i * 24
+    for i, (name, state, ip) in enumerate(interfaces()[:2]):
+        y = 40 + i * 24
         up = state == "up"
         d.ellipse((14, y + 5, 24, y + 15), fill=OK if up and ip else WARN if up else BAD)
         d.text((32, y), name, font=F_MED, fill=FG)
         d.text((306, y), ip or state, font=F_MED, fill=FG if ip else DIM, anchor="ra")
-    draw_items(d, st, POWER_ITEMS, 128, row_h=34)
+    draw_items(d, st, power_items(), 92, row_h=32)
+    mode = fs_mode()
+    if mode:
+        now_txt = "read-only" if mode[0] == "ro" else "writable"
+        d.text((W // 2, 202), f"Root filesystem: {now_txt}", font=F_SMALL,
+               fill=OK if mode[0] == "ro" else WARN, anchor="mm")
 
 
 # (title, draw function, items)
 PAGES = [("System", page_system, []), ("CPU", page_cpu, []), ("Memory", page_memory, []),
          ("Buttons", page_input, []), ("IR Remote", page_ir, []), ("BLE", page_ble, []),
-         ("Settings", page_settings, SETTINGS_ITEMS), ("Power", page_power, POWER_ITEMS)]
+         ("Settings", page_settings, SETTINGS_ITEMS), ("Power", page_power, power_items)]
 BLE_PAGE = [p[0] for p in PAGES].index("BLE")
+
+
+def page_items(page):
+    """A page's items; a callable entry is evaluated (the Power page's list depends on state)."""
+    items = PAGES[page][2]
+    return items() if callable(items) else items
 
 
 def render_message(title, sub=""):
@@ -522,7 +568,8 @@ def hint_for(st, page, items):
 def render(page, st):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
-    title, fn, items = PAGES[page]
+    title, fn, _ = PAGES[page]
+    items = page_items(page)
     d.rectangle((0, 0, W, 34), fill=(25, 32, 45))
     d.text((12, 5), title, font=F_BIG, fill=FG)
     for i in range(len(PAGES)):  # page dots
@@ -607,14 +654,14 @@ def main():
     try:
         while running:
             now = time.time()
-            items = PAGES[page][2]
+            items = page_items(page)
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
             auto = st["settings"]["auto"]
             busy = ui["edit"] is not None or ui["hold"] or st["ble_detail"]
             if auto and not busy and now - last_input >= auto:
                 go(page + 1)
-                last_input, items = now, PAGES[page][2]
+                last_input, items = now, page_items(page)
             if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
                 action = items[ui["sel"]]
                 print(f"power: {action.label}", flush=True)
@@ -642,7 +689,7 @@ def main():
                     last_input = time.time()
                     st["events"].append((last_input,
                                          f"{BUTTON_NAMES.get(dev.name, dev.name)} {key_name(ev.code)}"))
-                    items = PAGES[page][2]
+                    items = page_items(page)
                     item = items[ui["sel"]] if items else None
                     if ev.code != ecodes.KEY_ENTER:
                         ui["hold"] = None

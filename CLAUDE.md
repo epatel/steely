@@ -13,10 +13,24 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
   also goes into `pi-setup/`, so a fresh Pi can be rebuilt from this repo.
 - `pip install` is blocked by a hook. Dependencies come from Debian packages: install
   them with `apt` and add them to `setup.sh`.
-- Logs: `journalctl -u pi-dash`. The app prints why it quits or fails.
+- Logs: `journalctl -u pi-dash`. The app prints why it quits or fails. In read-only
+  mode the journal is in RAM, so logs from before the last reboot are gone.
 - When waiting for a reboot, poll until `/proc/uptime` is small. Don't use a fixed sleep.
 - `pkill -f` is blocked by a hook, because its pattern also matches the shell running it.
   Use `systemctl` or `pkill -x`.
+
+## Read-only root (overlayroot, managed with `pictl`)
+
+- The Pi normally runs read-only for power-cut safety: `/` is a RAM overlay, the SD card's
+  root is at `/media/root-ro` (read-only), and every write to `/` is lost at reboot.
+  Check with `pictl mode`, which prints `<now> <next boot>`, each `ro` or `rw`.
+- `./deploy.sh` already handles this: in read-only mode it also writes the files to
+  `/media/root-ro`, so a deploy persists.
+- `setup.sh` refuses to run in read-only mode. To change the system (apt, config files):
+  `sudo pictl disable && sudo reboot`, make the change, then `sudo pictl enable && sudo reboot`.
+  `sudo pictl update` runs apt upgrades without leaving read-only mode.
+- Don't test persistence by writing to `/` in read-only mode: it looks fine until the
+  next reboot.
 
 ## Checking UI changes without looking at the panel
 

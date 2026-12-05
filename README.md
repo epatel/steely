@@ -17,6 +17,26 @@ deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh)
 PI=pi@otherhost ./deploy.sh
 ```
 
+### Read-only mode
+
+To survive power cuts, the Pi runs with a read-only root (`overlayroot`): writes go
+to RAM and are lost at reboot. `pi-setup/pictl` (installed to `/usr/local/bin`)
+manages it:
+
+```sh
+pictl status                       # read-only or writable, now and at next boot
+sudo pictl enable && sudo reboot   # read-only from next boot
+sudo pictl disable && sudo reboot  # writable from next boot (needed for setup.sh)
+sudo pictl update                  # apt upgrade onto the SD card while read-only
+```
+
+The Power page on the HAT can also switch modes (*Make read-only* / *Make
+writable*), and the System page shows the current mode. `deploy.sh` writes through
+to the SD card in read-only mode, so deploys persist. The auto-rotate setting
+resets at each boot while read-only.
+
+### Controls
+
 On the HAT:
 
 | Button | Normal | While editing a value |
@@ -30,7 +50,7 @@ Pages: System, CPU, Memory, Buttons, IR Remote, BLE (live scan of nearby
 Bluetooth LE devices, strongest first; only scans while shown; R3/R4 select a
 device, Enter opens its detail view with a 60 s signal graph, Esc goes back), Settings (auto-rotate interval,
 saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
-Reboot, Shut down). Stop the dashboard with `sudo systemctl stop pi-dash`.
+Reboot, Shut down, switch read-only/writable). Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.
 
 ## The HAT

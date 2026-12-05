@@ -11,10 +11,15 @@ BOOT=/boot/firmware
 STAMP=$(date +%Y%m%d-%H%M%S)
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
+if findmnt -no FSTYPE / | grep -q '^overlay$'; then
+    echo "root is a read-only overlay: changes would be lost at reboot." >&2
+    echo "run 'sudo pictl disable && sudo reboot', run setup again, then 'sudo pictl enable && sudo reboot'" >&2
+    exit 1
+fi
 
 echo "== packages"
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    python3-pil python3-evdev python3-bleak fonts-dejavu-core ir-keytable
+    python3-pil python3-evdev python3-bleak fonts-dejavu-core ir-keytable overlayroot
 
 echo "== panel init firmware"
 python3 "$HERE/make-panel-bin.py" /lib/firmware/panel.bin
@@ -42,6 +47,9 @@ echo "== Bluetooth: lift the default soft block (systemd-rfkill keeps it across 
 for r in /sys/class/rfkill/rfkill*; do
     if [ "$(cat "$r/type")" = bluetooth ]; then echo 0 > "$r/soft"; fi
 done
+
+echo "== pictl (read-only overlay control; 'sudo pictl enable' turns the overlay on)"
+install -m 755 "$HERE/pictl" /usr/local/bin/pictl
 
 echo "== pi-dash service"
 sed "s|/home/pi/pi-dash|$APP_DIR|g" "$APP_DIR/pi-dash.service" \

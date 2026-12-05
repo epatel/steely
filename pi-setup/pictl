@@ -47,6 +47,16 @@ lower_chroot() {  # run "$@" (default: a shell) in the real root, with /dev and 
   return $rc
 }
 
+lower_ro() {  # remount the SD card root read-only again
+  sync
+  mount -o remount,ro "$LOWER" 2>/dev/null && return 0
+  # "busy": the overlay still caches files that were just replaced on the card. Drop them.
+  echo 2 > /proc/sys/vm/drop_caches
+  mount -o remount,ro "$LOWER" && return 0
+  echo "warning: $LOWER is still read-write" >&2
+  return 1
+}
+
 set_mode() {  # $1 = "tmpfs" (protected) or "" (persistent rw)
   local mode=$1 conf; conf=$(conf_file)
   if overlay_active; then
@@ -55,7 +65,7 @@ set_mode() {  # $1 = "tmpfs" (protected) or "" (persistent rw)
   sed -i "s|^overlayroot=.*|overlayroot=\"$mode\"|" "$conf"
   sync
   if overlay_active; then
-    mount -o remount,ro /media/root-ro || true
+    lower_ro
   fi
 }
 
@@ -108,9 +118,7 @@ cmd_rw() {
 cmd_ro() {
   require_root
   overlay_active || { echo "Overlay not active."; return 0; }
-  sync
-  mount -o remount,ro /media/root-ro
-  echo "Real root back to read-only."
+  lower_ro && echo "Real root back to read-only."
 }
 
 cmd_persist() {  # copy paths from the live root onto the SD card; directories are mirrored
@@ -131,8 +139,7 @@ cmd_persist() {  # copy paths from the live root onto the SD card; directories a
     fi
     echo "persisted $p"
   done
-  sync
-  [[ $was_rw -eq 1 ]] || mount -o remount,ro "$LOWER" || true
+  [[ $was_rw -eq 1 ]] || lower_ro
   return $rc
 }
 

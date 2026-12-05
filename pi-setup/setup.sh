@@ -40,6 +40,12 @@ if ! grep -q 'fbcon=map:' "$BOOT/cmdline.txt"; then
     sed -i '1 s/$/ fbcon=map:1/' "$BOOT/cmdline.txt"
 fi
 
+echo "== console font: 6x8 (53x30 on the panel; the kernel's own smallest is 8x8, 40x30)"
+install -m 644 "$HERE/console-6x8.psf" /usr/share/consolefonts/steely-6x8.psf
+sed -i '/^FONT=/d' /etc/default/console-setup
+echo 'FONT="steely-6x8.psf"' >> /etc/default/console-setup
+setupcon --save-only  # the copy in /etc/console-setup that console-setup.service loads at boot
+
 echo "== IR: enable RC-5 at boot (no keymap)"
 install -m 644 "$HERE/hat-rc5.toml" /etc/rc_keymaps/hat-rc5.toml
 if ! grep -q 'hat-rc5.toml' /etc/rc_maps.cfg; then

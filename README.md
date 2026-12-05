@@ -107,8 +107,17 @@ in `pi-setup/make-panel-bin.py`, and shows up as `/dev/fb1`. The DRM pipe is
 only enabled once something uses it, which is why the console is mapped
 there with `fbcon=map:1`.
 
+The kernel's smallest built-in font is 8x8, which gives 40x30 on the panel.
+`setup.sh` has console-setup load `pi-setup/console-6x8.psf` instead, for 53x30.
+console-setup loads it early in boot, so the first kernel lines still use 8x8.
+While the dashboard runs, tty1 is in graphics mode and setfont skips it.
+`pi-setup/make-console-font.py` builds the font from the kernel's `font_6x8.c`.
+
 Pillow can read RGB565 but not write it, so `dash.py` packs the frames itself.
 
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Except `pi-setup/console-6x8.psf`: its glyphs come from the Linux kernel's
+`lib/fonts/font_6x8.c` and are GPL-2.0.

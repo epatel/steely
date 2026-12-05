@@ -77,6 +77,11 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 - Pillow can read RGB565 but not write it. `to_rgb565()` packs the frames itself.
 - The DRM pipe for `/dev/fb1` stays off until a client uses it. `fbcon=map:1` in
   cmdline.txt puts the console on the panel at boot.
+- The console font is 6x8 (`console-6x8.psf`, set through console-setup in `setup.sh`).
+  setfont refuses tty1 while pi-dash runs (graphics mode), so stop pi-dash to try a font.
+- Remounting `/media/root-ro` read-only after replacing files on it can fail with "busy":
+  the overlay still caches the old files. `pictl` drops the caches and retries
+  (`lower_ro`), so remount through pictl.
 - Open `/dev/tty1` with `O_NOCTTY` only. Otherwise it becomes the service's controlling
   terminal, and getty's vhangup() SIGHUPs the app at boot. systemd logs that as a clean
   stop.

@@ -49,10 +49,11 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 
 ## dash.py
 
-- Pages: `PAGES = [(title, draw_fn, items)]`. Items are either `Action` (run by holding
-  Enter for 2 s) or `Choice` (a setting edited with Enter, R3/R4 and Enter/Esc, saved to
-  `/var/lib/pi-dash/settings.json`). New settings and actions go into `SETTINGS_ITEMS`
-  and `POWER_ITEMS`.
+- Pages: `PAGES = [(title, draw_fn, items)]`; items is a list or a function of `st`. Items
+  are `Action` (run by holding Enter for 2 s), `Choice` (a setting edited with Enter, R3/R4
+  and Enter/Esc) or `Toggle` (a checkbox, Enter flips it). Settings are saved to
+  `/var/lib/pi-dash/settings.json`, and written through to the SD card in read-only mode.
+  New settings go into `settings_items()`, new actions into `power_items()`.
 - Keys: R1/R2 (`KEY_UP`/`KEY_DOWN`) change page, R3/R4 (`KEY_LEFT`/`KEY_RIGHT`) move
   between items, Enter selects, Esc cancels or goes home. Buttons never quit the app.
 - The BLE scanner (bleak) runs on its own asyncio loop in a thread, and only while the

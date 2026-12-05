@@ -416,7 +416,10 @@ def page_ble_detail(d, st):
 # ---------- settings (kept across restarts) ----------
 
 SETTINGS_FILE = "/var/lib/pi-dash/settings.json"
-DEFAULT_SETTINGS = {"auto": 0}  # auto-rotate interval in seconds, 0 = off
+# auto: auto-rotate interval in seconds, 0 = off
+# loop: titles of the pages auto-rotate shows; None = all but NOT_IN_LOOP
+DEFAULT_SETTINGS = {"auto": 0, "loop": None}
+NOT_IN_LOOP = ("Settings", "Power")
 
 
 def load_settings():
@@ -438,6 +441,12 @@ def save_settings(s):
         os.replace(tmp, SETTINGS_FILE)
     except OSError as e:
         print(f"settings: {e}", flush=True)
+        return
+    mode = fs_mode()
+    if mode and mode[0] == "ro":  # RAM overlay: write it through to the SD card too
+        threading.Thread(target=subprocess.run, daemon=True,
+                         args=(["pictl", "persist", SETTINGS_FILE],),
+                         kwargs={"capture_output": True}).start()
 
 
 # ---------- page items: actions (hold Enter) and choices (edit with R3/R4) ----------
@@ -523,10 +532,33 @@ class Choice:
         return values.index(settings[self.key]) if settings[self.key] in values else 0
 
 
-def draw_items(d, st, items, y0, row_h=30):
+class Toggle:
+    """A checkbox: is `value` in the list settings[key]? Enter flips it."""
+
+    def __init__(self, key, value, label):
+        self.key, self.value, self.label = key, value, label
+
+    def checked(self, settings):
+        titles = settings[self.key]
+        if titles is None:  # never changed: the default rotation
+            titles = [t for t, _, _ in PAGES if t not in NOT_IN_LOOP]
+        return self.value in titles
+
+
+def draw_items(d, st, items, y0, row_h=30, rows=None):
+    """Draw items from y0 down. With `rows`, show at most that many, scrolled so the
+    selected item is visible, with ▲/▼ marks when there is more above/below."""
     ui = st["ui"]
-    for i, item in enumerate(items):
-        y = y0 + i * row_h
+    first = 0
+    if rows and len(items) > rows:
+        first = max(0, min(ui["sel"] - rows // 2, len(items) - rows))
+        if first > 0:
+            d.text((W - 4, y0), "▲", font=F_SMALL, fill=DIM, anchor="rt")
+        if first + rows < len(items):
+            d.text((W - 4, y0 + rows * row_h - 4), "▼", font=F_SMALL, fill=DIM, anchor="rb")
+        items = items[first:first + rows]
+    for i, item in enumerate(items, first):
+        y = y0 + (i - first) * row_h
         selected = i == ui["sel"]
         if selected:
             d.rounded_rectangle((8, y, W - 8, y + row_h - 4), 6, fill=(30, 45, 70))
@@ -535,6 +567,14 @@ def draw_items(d, st, items, y0, row_h=30):
                 d.rounded_rectangle((8, y, 8 + max(12, int((W - 16) * frac)), y + row_h - 4),
                                     6, fill=(120, 90, 20))
         ty = y + (row_h - 4) // 2
+        if isinstance(item, Toggle):  # checkbox on the left, label after it
+            on = item.checked(st["settings"])
+            d.rounded_rectangle((18, ty - 8, 34, ty + 8), 3, outline=ACCENT if on else DIM,
+                                fill=ACCENT if on else None, width=2)
+            if on:
+                d.text((26, ty), "✓", font=F_SMALL, fill=BG, anchor="mm")
+            d.text((44, ty), item.label, font=F_MED, fill=FG if selected else DIM, anchor="lm")
+            continue
         d.text((18, ty), item.label, font=F_MED, fill=FG if selected else DIM, anchor="lm")
         if isinstance(item, Choice):
             editing = selected and ui["edit"] is not None
@@ -557,9 +597,26 @@ def interfaces():
     return rows
 
 
-SETTINGS_ITEMS = [
-    Choice("auto", "Auto-rotate pages", [(0, "Off"), (5, "5 s"), (10, "10 s"), (30, "30 s")]),
-]
+AUTO_ROTATE = Choice("auto", "Auto-rotate pages", [(0, "Off"), (5, "5 s"), (10, "10 s"), (30, "30 s")])
+
+
+def settings_items(st):
+    """Auto-rotate interval, then a checkbox per page: is it in the rotation?"""
+    return [AUTO_ROTATE] + [Toggle("loop", title, title) for title, _, _ in PAGES]
+
+
+def loop_pages(settings):
+    """Indexes of the pages auto-rotate shows."""
+    titles = settings["loop"]
+    if titles is None:
+        titles = [t for t, _, _ in PAGES if t not in NOT_IN_LOOP]
+    return [i for i, (t, _, _) in enumerate(PAGES) if t in titles]
+
+
+def next_in_loop(page, settings):
+    """The next page in the rotation after `page`, or None if no pages are in it."""
+    pages = loop_pages(settings)
+    return next((p for p in pages if p > page), pages[0]) if pages else None
 
 REBOOT = Action("Reboot", ["systemctl", "reboot"], ("Rebooting…", ""))
 SHUTDOWN = Action("Shut down", ["systemctl", "poweroff"],
@@ -642,7 +699,14 @@ def draw_provisioning(d, wp):
 
 
 def page_settings(d, st):
-    draw_items(d, st, SETTINGS_ITEMS, 46)
+    items = settings_items(st)
+    draw_items(d, st, items[:1], 40, row_h=28)  # the interval, always shown
+    d.text((14, 72), "Pages in the rotation", font=F_SMALL, fill=DIM)
+    ui = st["ui"]
+    if ui["sel"] == 0:  # keep the checkbox list unselected while on the interval
+        draw_items(d, dict(st, ui=dict(ui, sel=-1)), items[1:], 88, row_h=26, rows=5)
+    else:
+        draw_items(d, dict(st, ui=dict(ui, sel=ui["sel"] - 1)), items[1:], 88, row_h=26, rows=5)
 
 
 def page_power(d, st):
@@ -663,7 +727,7 @@ def page_power(d, st):
 # (title, draw function, items)
 PAGES = [("System", page_system, []), ("CPU", page_cpu, []), ("Memory", page_memory, []),
          ("Buttons", page_input, []), ("IR Remote", page_ir, []), ("BLE", page_ble, []),
-         ("WiFi", page_wifi, wifi_items), ("Settings", page_settings, SETTINGS_ITEMS),
+         ("WiFi", page_wifi, wifi_items), ("Settings", page_settings, settings_items),
          ("Power", page_power, power_items)]
 BLE_PAGE = [p[0] for p in PAGES].index("BLE")
 WIFI_PAGE = [p[0] for p in PAGES].index("WiFi")
@@ -699,6 +763,8 @@ def hint_for(st, page, items):
         return "▲▼ page    esc home"
     if isinstance(items[ui["sel"]], Action):
         return "▲▼ page   ◀▶ item   hold ⏎ run"
+    if isinstance(items[ui["sel"]], Toggle):
+        return "▲▼ page   ◀▶ item   ⏎ on/off"
     return "▲▼ page   ◀▶ item   ⏎ edit"
 
 
@@ -803,7 +869,9 @@ def main():
             busy = (ui["edit"] is not None or ui["hold"] or st["ble_detail"] or st["task"]
                     or st["wifi"].active)
             if auto and not busy and now - last_input >= auto:
-                go(page + 1)
+                nxt = next_in_loop(page, st["settings"])
+                if nxt is not None and nxt != page:
+                    go(nxt)
                 last_input, items = now, page_items(page, st)
             if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
                 action = items[ui["sel"]]
@@ -878,6 +946,14 @@ def main():
                             st["settings"][item.key] = item.options[ui["edit"]][0]
                             save_settings(st["settings"])
                             ui["edit"] = None
+                        elif isinstance(item, Toggle):
+                            titles = [PAGES[i][0] for i in loop_pages(st["settings"])]
+                            if item.value in titles:
+                                titles.remove(item.value)
+                            else:
+                                titles.append(item.value)
+                            st["settings"][item.key] = titles
+                            save_settings(st["settings"])
                         elif page == BLE_PAGE and st["ble_addr"]:
                             st["ble_detail"] = True
                     elif ev.code == ecodes.KEY_ESC:

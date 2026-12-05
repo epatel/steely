@@ -37,8 +37,8 @@ sudo pictl edit /boot/firmware/config.txt   # does the boot-rw/boot-ro itself
 
 The Power page on the HAT can also switch modes (*Make read-only* / *Make
 writable*), and the System page shows the current mode. `deploy.sh` writes through
-to the SD card in read-only mode, so deploys persist. The auto-rotate setting
-resets at each boot while read-only.
+to the SD card in read-only mode, so deploys persist. Settings are written
+through to the SD card too.
 
 ### Controls
 
@@ -54,8 +54,8 @@ On the HAT:
 Pages: System, CPU, Memory, Buttons, IR Remote, BLE (live scan of nearby
 Bluetooth LE devices, strongest first; only scans while shown; R3/R4 select a
 device, Enter opens its detail view with a 60 s signal graph, Esc goes back), WiFi (see
-below), Settings (auto-rotate interval,
-saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
+below), Settings (auto-rotate interval and
+checkboxes for which pages it rotates through, saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
 Reboot, Shut down, Update system, switch read-only/writable). Update system runs
 `pictl update` in the background and shows its output and a summary on the screen, which always suggests a reboot (running programs keep the old versions until then). Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.

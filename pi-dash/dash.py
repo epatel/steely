@@ -219,16 +219,18 @@ def page_ir(d, st):
 
 # ---------- BLE scanner (bleak runs on its own asyncio loop in a thread) ----------
 
-# Bluetooth SIG company IDs for devices that don't advertise a name
+# Bluetooth SIG company IDs, to label devices that don't advertise a name
 COMPANIES = {0x004C: "Apple", 0x0006: "Microsoft", 0x0075: "Samsung", 0x00E0: "Google",
              0x0087: "Garmin", 0x0157: "Huami", 0x038F: "Xiaomi", 0x0059: "Nordic",
              0x02E5: "Espressif", 0x0171: "Amazon", 0x01DA: "Logitech", 0x000F: "Broadcom"}
-BLE_MAX_AGE = 60  # forget devices not heard from for this long
+BLE_MAX_AGE = 60  # forget devices not heard from for this long (except the one being viewed)
+BLE_HISTORY = 60  # seconds of RSSI kept per device for the detail graph
 
 
 class BleScanner:
     def __init__(self):
-        self.devices = {}  # address -> {"name", "rssi", "seen"}
+        # address -> {"name", "mfr", "rssi", "tx", "seen", "first", "history": [(t, rssi)]}
+        self.devices = {}
         self.lock = threading.Lock()
         self.error = ""
         self.running = False
@@ -237,14 +239,21 @@ class BleScanner:
         threading.Thread(target=self._loop.run_forever, daemon=True).start()
 
     def _found(self, dev, adv):
-        label = adv.local_name
-        if not label and adv.manufacturer_data:
+        now = time.time()
+        mfr = ""
+        if adv.manufacturer_data:
             cid = next(iter(adv.manufacturer_data))
-            label = COMPANIES.get(cid, f"mfr 0x{cid:04x}")
+            mfr = COMPANIES.get(cid, f"mfr 0x{cid:04x}")
         with self.lock:
-            prev = self.devices.get(dev.address, {})
-            self.devices[dev.address] = {"name": label or prev.get("name") or "",
-                                         "rssi": adv.rssi, "seen": time.time()}
+            d = self.devices.setdefault(dev.address, {"name": "", "mfr": "", "tx": None,
+                                                      "first": now, "history": []})
+            d["name"] = adv.local_name or d["name"]
+            d["mfr"] = mfr or d["mfr"]
+            d["tx"] = adv.tx_power if adv.tx_power is not None else d["tx"]
+            d["rssi"], d["seen"] = adv.rssi, now
+            d["history"].append((now, adv.rssi))
+            while d["history"] and now - d["history"][0][0] > BLE_HISTORY:
+                d["history"].pop(0)
 
     async def _start(self):
         from bleak import BleakScanner  # imported lazily: only needed on this page
@@ -275,32 +284,52 @@ class BleScanner:
             self.running = False
             asyncio.run_coroutine_threadsafe(self._stop(), self._loop)
 
-    def snapshot(self):
-        """[(address, name, rssi, age)] strongest first, dropping stale devices."""
+    def snapshot(self, keep=None):
+        """[(address, label, rssi, age)] strongest first. Drops stale devices, except
+        `keep` (the device whose detail view is open)."""
         now = time.time()
         with self.lock:
-            for a in [a for a, d in self.devices.items() if now - d["seen"] > BLE_MAX_AGE]:
+            for a in [a for a, d in self.devices.items()
+                      if now - d["seen"] > BLE_MAX_AGE and a != keep]:
                 del self.devices[a]
-            rows = [(a, d["name"], d["rssi"], now - d["seen"]) for a, d in self.devices.items()]
+            rows = [(a, d["name"] or d["mfr"], d["rssi"], now - d["seen"])
+                    for a, d in self.devices.items()]
         return sorted(rows, key=lambda r: -r[2])
+
+    def device(self, addr):
+        with self.lock:
+            d = self.devices.get(addr)
+            return None if d is None else dict(d, history=list(d["history"]))
+
+
+def ble_step(st, step):
+    """Move the selection to the previous/next device in the list as last drawn."""
+    rows = st["ble_rows"]
+    if rows:
+        i = rows.index(st["ble_addr"]) if st["ble_addr"] in rows else 0
+        st["ble_addr"] = rows[max(0, min(len(rows) - 1, i + step))]
 
 
 BLE_ROWS = 7
 
 
 def page_ble(d, st):
+    if st["ble_detail"]:
+        return page_ble_detail(d, st)
     ble = st["ble"]
     rows = ble.snapshot()
-    st["ble_count"] = len(rows)
-    selected = min(st["ble_sel"], max(0, len(rows) - 1))
+    st["ble_rows"] = [r[0] for r in rows]
+    if st["ble_addr"] not in st["ble_rows"]:  # nothing selected yet, or it went away
+        st["ble_addr"] = rows[0][0] if rows else None
+    selected = st["ble_rows"].index(st["ble_addr"]) if rows else 0
     status = ble.error[:40] if ble.error else f"{len(rows)} devices · scanning"
     d.text((14, 40), status, font=F_SMALL, fill=BAD if ble.error else DIM)
     if rows:
-        d.text((306, 40), rows[selected][0], font=F_SMALL, fill=DIM, anchor="ra")
+        d.text((306, 40), st["ble_addr"], font=F_SMALL, fill=DIM, anchor="ra")
     first = max(0, min(selected - BLE_ROWS // 2, len(rows) - BLE_ROWS))
     for i, (addr, name, rssi, age) in enumerate(rows[first:first + BLE_ROWS]):
         y = 58 + i * 22
-        sel = first + i == selected
+        sel = addr == st["ble_addr"]
         if sel:
             d.rounded_rectangle((8, y - 1, W - 8, y + 20), 5, fill=(30, 45, 70))
         col = FG if sel else DIM if age > 10 else (200, 205, 215)
@@ -308,6 +337,50 @@ def page_ble(d, st):
         frac = (rssi + 100) / 60  # -100 dBm .. -40 dBm
         bar(d, 190, y + 5, 64, 10, frac, level(1 - frac, 0.5, 0.75))
         d.text((306, y + 10), f"{rssi}", font=F_MONO, fill=col, anchor="rm")
+
+
+def page_ble_detail(d, st):
+    addr = st["ble_addr"]
+    st["ble_rows"] = [r[0] for r in st["ble"].snapshot(keep=addr)]  # keeps R3/R4 stepping live
+    dev = st["ble"].device(addr)
+    if dev is None:
+        d.text((W // 2, 120), "Device no longer heard", font=F_MED, fill=DIM, anchor="mm")
+        return
+    now = time.time()
+    age = now - dev["seen"]
+    d.text((14, 40), (dev["name"] or dev["mfr"] or "Unnamed device")[:24], font=F_MED, fill=FG)
+    if dev["name"] and dev["mfr"]:
+        d.text((306, 42), dev["mfr"], font=F_SMALL, fill=DIM, anchor="ra")
+    d.text((14, 62), addr, font=F_MONO, fill=DIM)
+    heard = "now" if age < 2 else f"{age:.0f}s ago"
+    d.text((306, 62), f"heard {heard}", font=F_SMALL, fill=FG if age < 10 else WARN, anchor="ra")
+
+    # current signal, large, coloured like the list bars
+    frac = (dev["rssi"] + 100) / 60
+    col = DIM if age > 10 else level(1 - frac, 0.5, 0.75)
+    d.text((14, 82), f"{dev['rssi']}", font=F_HUGE, fill=col)
+    d.text((14 + d.textlength(f"{dev['rssi']}", font=F_HUGE) + 6, 108), "dBm", font=F_MED, fill=DIM)
+    if dev["tx"] is not None:
+        d.text((306, 92), f"TX power {dev['tx']} dBm", font=F_SMALL, fill=DIM, anchor="ra")
+    seen = now - dev["first"]
+    seen = f"{seen:.0f} s" if seen < 60 else f"{seen / 60:.0f} min"
+    d.text((306, 110), f"seen for {seen}", font=F_SMALL,
+           fill=DIM, anchor="ra")
+
+    # last BLE_HISTORY seconds of RSSI, -100 dBm at the bottom, -30 dBm at the top
+    x0, y0, x1, y1 = 40, 136, 306, 202
+    d.rectangle((x0, y0, x1, y1), outline=(35, 42, 55))
+    to_y = lambda r: y1 - (max(-100, min(-30, r)) + 100) / 70 * (y1 - y0)
+    for r in (-90, -70, -50):
+        d.line((x0, to_y(r), x1, to_y(r)), fill=(28, 34, 46))
+        d.text((x0 - 4, to_y(r)), str(r), font=F_SMALL, fill=DIM, anchor="rm")
+    pts = [(x1 - (now - t) / BLE_HISTORY * (x1 - x0), to_y(r)) for t, r in dev["history"]]
+    if len(pts) > 1:
+        d.line(pts, fill=ACCENT, width=2)
+    for p in pts[-1:]:
+        d.ellipse((p[0] - 3, p[1] - 3, p[0] + 3, p[1] + 3), fill=ACCENT)
+    d.text((x0, y1 + 2), f"-{BLE_HISTORY}s", font=F_SMALL, fill=DIM)
+    d.text((x1, y1 + 2), "now", font=F_SMALL, fill=DIM, anchor="ra")
 
 
 # ---------- settings (kept across restarts) ----------
@@ -435,8 +508,10 @@ def hint_for(st, page, items):
     ui = st["ui"]
     if ui["edit"] is not None:
         return "◀▶ change    ⏎ save    esc cancel"
+    if page == BLE_PAGE and st["ble_detail"]:
+        return "▲▼ page    ◀▶ device    esc back"
     if page == BLE_PAGE:
-        return "▲▼ page    ◀▶ scroll    esc home"
+        return "▲▼ page   ◀▶ select   ⏎ details"
     if not items:
         return "▲▼ page    esc home"
     if isinstance(items[ui["sel"]], Action):
@@ -503,7 +578,9 @@ def main():
           # sel: selected item on the current page; edit: option index being edited;
           # hold: when Enter went down on an action
           "ui": {"sel": 0, "edit": None, "hold": None},
-          "ble": BleScanner(), "ble_sel": 0, "ble_count": 0}
+          # ble_addr: selected device (follows the device as the list re-sorts);
+          # ble_detail: its detail view is open; ble_rows: list order as last drawn
+          "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": []}
     ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True
@@ -522,7 +599,7 @@ def main():
         page = new_page % len(PAGES)
         ui.update(sel=0, edit=None, hold=None)
         if page == BLE_PAGE:  # only scan while the page is showing
-            st["ble_sel"] = 0
+            st.update(ble_addr=None, ble_detail=False)
             st["ble"].start()
         else:
             st["ble"].stop()
@@ -534,7 +611,8 @@ def main():
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
             auto = st["settings"]["auto"]
-            if auto and ui["edit"] is None and not ui["hold"] and now - last_input >= auto:
+            busy = ui["edit"] is not None or ui["hold"] or st["ble_detail"]
+            if auto and not busy and now - last_input >= auto:
                 go(page + 1)
                 last_input, items = now, PAGES[page][2]
             if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
@@ -578,7 +656,7 @@ def main():
                         elif items:
                             ui["sel"] = (ui["sel"] + step) % len(items)
                         elif page == BLE_PAGE:
-                            st["ble_sel"] = max(0, min(st["ble_count"] - 1, st["ble_sel"] + step))
+                            ble_step(st, step)
                     elif ev.code == ecodes.KEY_ENTER:
                         if isinstance(item, Action):
                             ui["hold"] = last_input
@@ -588,9 +666,13 @@ def main():
                             st["settings"][item.key] = item.options[ui["edit"]][0]
                             save_settings(st["settings"])
                             ui["edit"] = None
+                        elif page == BLE_PAGE and st["ble_addr"]:
+                            st["ble_detail"] = True
                     elif ev.code == ecodes.KEY_ESC:
                         if ui["edit"] is not None:
                             ui["edit"] = None
+                        elif page == BLE_PAGE and st["ble_detail"]:
+                            st["ble_detail"] = False  # back to the list
                         else:
                             go(0)
                 del st["events"][:-50]

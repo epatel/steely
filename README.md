@@ -27,7 +27,8 @@ On the HAT:
 | Esc (left bottom) | back to the first page | cancel |
 
 Pages: System, CPU, Memory, Buttons, IR Remote, BLE (live scan of nearby
-Bluetooth LE devices, strongest first; only scans while shown), Settings (auto-rotate interval,
+Bluetooth LE devices, strongest first; only scans while shown; R3/R4 select a
+device, Enter opens its detail view with a 60 s signal graph, Esc goes back), Settings (auto-rotate interval,
 saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
 Reboot, Shut down). Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.

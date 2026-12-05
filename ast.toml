@@ -1,0 +1,11 @@
+# ast (AI setup tool) config. Commit this file and ast.lock with the project.
+version = 1
+
+[org]
+repo = "epatel/ast-repo"
+set = "default"
+
+[tools]
+add = [
+    "agent-skills:skill/double-check",
+]

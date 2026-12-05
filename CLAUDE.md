@@ -85,3 +85,7 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 - The onboard WiFi is dead in hardware (`mmc1: Failed to initialize`), while Bluetooth
   works. The network goes through a USB dongle (`wlan0`, RTL8188EU). Don't change
   networking without a way back: the Power page can reboot the Pi from the HAT.
+
+## Cards
+
+@CARDS.md

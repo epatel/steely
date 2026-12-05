@@ -57,6 +57,13 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
   between items, Enter selects, Esc cancels or goes home. Buttons never quit the app.
 - The BLE scanner (bleak) runs on its own asyncio loop in a thread, and only while the
   BLE page is showing.
+- `wifiprov.py`: WiFi credentials over BLE. A BlueZ GATT server and advertisement through
+  dbus_fast on its own asyncio loop, only while switched on from the WiFi page. The page
+  that talks to it is `web/steely-wifi.html` (`./deploy.sh --web` publishes it to rpi6).
+  The service and characteristic UUIDs are in both files and must match. Test the GATT
+  side without a phone by calling the exported characteristics with `busctl call`.
+- Joining a network can drop the Pi off the network you're using. Only test it with the
+  user, who can watch the HAT.
 
 ## Gotchas (each cost real debugging time)
 

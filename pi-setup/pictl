@@ -113,6 +113,29 @@ cmd_ro() {
   echo "Real root back to read-only."
 }
 
+cmd_persist() {  # copy paths from the live root onto the SD card; directories are mirrored
+  require_root
+  overlay_active || { echo "Overlay not active; writes are already persistent."; return 0; }
+  [[ $# -gt 0 ]] || { echo "Usage: $SCRIPT_NAME persist <path>..." >&2; return 1; }
+  local p rc=0 was_rw=0
+  real_root_rw && was_rw=1
+  mount -o remount,rw "$LOWER"
+  for p in "$@"; do
+    p=$(realpath -m "$p")
+    if [[ -d $p ]]; then
+      mkdir -p "$LOWER$p" && rsync -a --delete "$p/" "$LOWER$p/" || rc=$?
+    elif [[ -e $p ]]; then
+      mkdir -p "$LOWER$(dirname "$p")" && cp -a "$p" "$LOWER$p" || rc=$?
+    else
+      rm -f "$LOWER$p" || rc=$?  # deleted in the overlay: delete on the card too
+    fi
+    echo "persisted $p"
+  done
+  sync
+  [[ $was_rw -eq 1 ]] || mount -o remount,ro "$LOWER" || true
+  return $rc
+}
+
 cmd_chroot() {  # optional command; default is an interactive shell
   require_root
   overlay_active || { echo "Overlay not active; just edit / directly." >&2; return 1; }
@@ -252,6 +275,7 @@ Overlay / filesystem:
   mode              Print "<now> <next boot>" as ro/rw (for scripts)
   rw                Remount real root read-write at /media/root-ro (no reboot)
   ro                Remount real root read-only again
+  persist <path>... Copy files/directories from the live root to the SD card
   chroot [cmd]      Shell (or cmd) in the real root, boot partition writable inside
   boot-rw           Make the boot partition ($BOOT) writable
   boot-ro           Make the boot partition read-only again
@@ -282,6 +306,7 @@ case "$cmd" in
   mode)           cmd_mode ;;
   rw)             cmd_rw "$@" ;;
   ro)             cmd_ro "$@" ;;
+  persist)        cmd_persist "$@" ;;
   chroot)         cmd_chroot "$@" ;;
   boot-rw)        cmd_boot_rw ;;
   boot-ro)        cmd_boot_ro ;;

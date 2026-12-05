@@ -4,9 +4,10 @@ Status dashboard for a Raspberry Pi 3B (Raspberry Pi OS trixie) with a
 **Lonten 2.2" 320x240 TFT HAT** (6 buttons + IR receiver).
 
 ```
-pi-dash/    the app (dash.py) and its systemd unit
+pi-dash/    the app (dash.py, wifiprov.py) and its systemd unit
 pi-setup/   everything the Pi needs outside the app; setup.sh applies it
-deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh)
+web/        steely-wifi.html, the Web Bluetooth page for setting the WiFi network
+deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh, --web to publish the page)
 ```
 
 ## Usage
@@ -15,6 +16,7 @@ deploy.sh   rsync to the Pi and restart (or --setup to run setup.sh)
 ./deploy.sh --setup        # first time on a fresh Pi, then: ssh pi@<host> sudo reboot
 ./deploy.sh                # after changing the app
 PI=pi@otherhost ./deploy.sh
+./deploy.sh --web          # publish web/steely-wifi.html to rpi6 (WEB=host WEB_ROOT=dir to change)
 ```
 
 ### Read-only mode
@@ -29,6 +31,7 @@ sudo pictl enable && sudo reboot   # read-only from next boot
 sudo pictl disable && sudo reboot  # writable from next boot (needed for setup.sh)
 sudo pictl update                  # apt upgrade onto the SD card while read-only
 sudo pictl boot-rw / boot-ro       # make /boot/firmware writable for a manual edit, then protect it again
+sudo pictl persist /etc/netplan    # copy files or directories from the live root onto the SD card
 sudo pictl edit /boot/firmware/config.txt   # does the boot-rw/boot-ro itself
 ```
 
@@ -50,11 +53,31 @@ On the HAT:
 
 Pages: System, CPU, Memory, Buttons, IR Remote, BLE (live scan of nearby
 Bluetooth LE devices, strongest first; only scans while shown; R3/R4 select a
-device, Enter opens its detail view with a 60 s signal graph, Esc goes back), Settings (auto-rotate interval,
+device, Enter opens its detail view with a 60 s signal graph, Esc goes back), WiFi (see
+below), Settings (auto-rotate interval,
 saved in `/var/lib/pi-dash/settings.json`) and Power (network interfaces,
 Reboot, Shut down, Update system, switch read-only/writable). Update system runs
 `pictl update` in the background and shows its output and a summary on the screen. Stop the dashboard with `sudo systemctl stop pi-dash`.
 Logs: `journalctl -u pi-dash`.
+
+### Setting the WiFi network over Bluetooth
+
+1. On the HAT, go to the **WiFi** page and hold ⏎ on *Receive over Bluetooth*. steely
+   advertises over Bluetooth LE for 5 minutes (counted from the last activity), until Esc,
+   or until you leave the page.
+2. In Chrome or Edge (desktop or Android; not Safari or iOS), open
+   <https://rpi6.memention.net/steely-wifi.html>, press *Connect to steely*, pick a
+   network from the list steely sees and type its password.
+3. The HAT asks *Join this network?*: ⏎ joins, Esc rejects. The page shows the result.
+
+Joining adds a NetworkManager profile `ble-<ssid>` and keeps the others. If it fails
+(wrong password, out of range), the new profile is deleted and steely returns to a
+network it knows. In read-only mode the network config is written through to the SD card
+(`pictl persist /etc/netplan /etc/NetworkManager/system-connections`).
+
+The credentials travel over BLE without encryption, so someone close by could sniff them.
+They are only accepted while receiving is switched on from the HAT, and only used after
+a button press on the HAT.
 
 ## The HAT
 

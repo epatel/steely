@@ -18,12 +18,15 @@ import selectors
 import signal
 import socket
 import subprocess
+import textwrap
 import threading
 import time
 
 import evdev
 from evdev import ecodes
 from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+from wifiprov import PAGE_URL, WifiProvisioner, wifi_link
 
 FB = "/dev/fb1"
 TTY = "/dev/tty1"
@@ -445,10 +448,12 @@ HOLD_SECS = 2.0
 class Action:
     """Run by holding Enter. Normal actions (reboot, shut down) show `message` and run
     `cmd` as the app's last act. Background actions run `cmd` as a Task while the
-    dashboard shows its output, then return to the dashboard."""
+    dashboard shows its output, then return to the dashboard. Actions with `fn` call
+    fn(st) inside the app instead."""
 
-    def __init__(self, label, cmd, message=None, background=False):
+    def __init__(self, label, cmd=None, message=None, background=False, fn=None):
         self.label, self.cmd, self.message, self.background = label, cmd, message, background
+        self.fn = fn
 
 
 class Task:
@@ -564,13 +569,74 @@ MAKE_RW = Action("Make writable", ["sh", "-c", "pictl disable && systemctl reboo
 UPDATE = Action("Update system", ["pictl", "update"], background=True)
 
 
-def power_items():
+def power_items(st=None):
     """Reboot, Shut down, and (if pictl exists) Update system and a switch to the
     other filesystem mode."""
     mode = fs_mode()
     if not mode:
         return [REBOOT, SHUTDOWN]
     return [REBOOT, SHUTDOWN, UPDATE, MAKE_RW if mode[1] == "ro" else MAKE_RO]
+
+
+RECEIVE_WIFI = Action("Receive over Bluetooth", fn=lambda st: st["wifi"].start())
+
+
+def wifi_items(st):
+    return [] if st["wifi"].active else [RECEIVE_WIFI]
+
+
+def page_wifi(d, st):
+    wp = st["wifi"]
+    if wp.active:
+        return draw_provisioning(d, wp)
+    link = wifi_link()
+    rows = [("Network", link[0] if link else "not connected"),
+            ("Signal", f"{link[1]} %" if link else "–"), ("IP", ip_addr())]
+    for i, (k, v) in enumerate(rows):
+        d.text((14, 44 + i * 28), k, font=F_MED, fill=DIM)
+        d.text((110, 44 + i * 28), v[:20], font=F_MED, fill=FG if link else WARN)
+    d.text((14, 134), "Set a new network from a phone or laptop:", font=F_SMALL, fill=DIM)
+    d.text((14, 150), "start receiving, then open the page shown.", font=F_SMALL, fill=DIM)
+    draw_items(d, st, wifi_items(st), 176)
+
+
+def draw_provisioning(d, wp):
+    c, s = W // 2, wp.state
+    if s == "starting":
+        d.text((c, 120), "Starting Bluetooth…", font=F_MED, fill=DIM, anchor="mm")
+    elif s == "error":
+        d.text((c, 100), "Bluetooth failed", font=F_BIG, fill=BAD, anchor="mm")
+        d.text((c, 136), wp.error[:44], font=F_SMALL, fill=DIM, anchor="mm")
+    elif s == "confirm":
+        d.text((c, 62), "Join this network?", font=F_MED, fill=DIM, anchor="mm")
+        d.text((c, 100), wp.ssid[:20], font=F_BIG, fill=FG, anchor="mm")
+        d.text((c, 134), f"password: {len(wp.psk)} characters" if wp.psk else "open network, no password",
+               font=F_SMALL, fill=DIM, anchor="mm")
+        d.text((c, 176), "⏎ join        esc reject", font=F_MED, fill=ACCENT, anchor="mm")
+    elif s == "connecting":
+        d.text((c, 92), "Connecting to", font=F_MED, fill=DIM, anchor="mm")
+        d.text((c, 124), wp.ssid[:20], font=F_BIG, fill=FG, anchor="mm")
+        d.text((c, 160), "this can take a minute", font=F_SMALL, fill=DIM, anchor="mm")
+    else:  # waiting, connected, failed, rejected: still accepting (new) credentials
+        if s == "connected":
+            d.text((c, 52), f"Joined {wp.ssid[:22]}", font=F_MED, fill=OK, anchor="mm")
+            d.text((c, 76), f"{wp.ip or 'no address yet'}" + (f" · {wp.saved}" if wp.saved else ""),
+                   font=F_SMALL, fill=WARN if wp.saved else FG, anchor="mm")
+        elif s == "failed":
+            d.text((c, 52), f"Could not join {wp.ssid[:16]}", font=F_MED, fill=BAD, anchor="mm")
+            for i, line in enumerate(textwrap.wrap(wp.error, 46)[:2]):
+                d.text((c, 72 + i * 15), line, font=F_SMALL, fill=DIM, anchor="mm")
+        elif s == "rejected":
+            d.text((c, 52), f"Rejected {wp.ssid[:22]}", font=F_MED, fill=WARN, anchor="mm")
+        else:
+            d.text((c, 52), "Waiting for WiFi details", font=F_MED, fill=FG, anchor="mm")
+        d.line((14, 96, 306, 96), fill=(35, 42, 55))
+        d.text((c, 114), "In Chrome or Edge, open", font=F_SMALL, fill=DIM, anchor="mm")
+        d.text((c, 136), PAGE_URL, font=F_SMALL, fill=ACCENT, anchor="mm")
+        d.text((c, 158), f"and connect to “{wp.name}”", font=F_SMALL, fill=DIM, anchor="mm")
+        left = wp.left()
+        d.text((c, 196), f"Bluetooth on · {left // 60}:{left % 60:02d} left", font=F_SMALL,
+               fill=DIM, anchor="mm")
 
 
 def page_settings(d, st):
@@ -595,14 +661,16 @@ def page_power(d, st):
 # (title, draw function, items)
 PAGES = [("System", page_system, []), ("CPU", page_cpu, []), ("Memory", page_memory, []),
          ("Buttons", page_input, []), ("IR Remote", page_ir, []), ("BLE", page_ble, []),
-         ("Settings", page_settings, SETTINGS_ITEMS), ("Power", page_power, power_items)]
+         ("WiFi", page_wifi, wifi_items), ("Settings", page_settings, SETTINGS_ITEMS),
+         ("Power", page_power, power_items)]
 BLE_PAGE = [p[0] for p in PAGES].index("BLE")
+WIFI_PAGE = [p[0] for p in PAGES].index("WiFi")
 
 
-def page_items(page):
-    """A page's items; a callable entry is evaluated (the Power page's list depends on state)."""
+def page_items(page, st):
+    """A page's items; a callable entry is called with st (the list depends on state)."""
     items = PAGES[page][2]
-    return items() if callable(items) else items
+    return items(st) if callable(items) else items
 
 
 def render_message(title, sub=""):
@@ -622,6 +690,9 @@ def hint_for(st, page, items):
         return "▲▼ page    ◀▶ device    esc back"
     if page == BLE_PAGE:
         return "▲▼ page   ◀▶ select   ⏎ details"
+    if page == WIFI_PAGE and st["wifi"].active:
+        return {"confirm": "credentials are only used after ⏎",
+                "connecting": "please wait"}.get(st["wifi"].state, "▲▼ page    esc stop")
     if not items:
         return "▲▼ page    esc home"
     if isinstance(items[ui["sel"]], Action):
@@ -633,7 +704,7 @@ def render(page, st):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     title, fn, _ = PAGES[page]
-    items = page_items(page)
+    items = page_items(page, st)
     d.rectangle((0, 0, W, 34), fill=(25, 32, 45))
     d.text((12, 5), title, font=F_BIG, fill=FG)
     for i in range(len(PAGES)):  # page dots
@@ -692,7 +763,8 @@ def main():
           # ble_addr: selected device (follows the device as the list re-sorts);
           # ble_detail: its detail view is open; ble_rows: list order as last drawn
           "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": [],
-          "task": None}  # running/finished background Task, shown instead of the pages
+          "task": None,  # running/finished background Task, shown instead of the pages
+          "wifi": WifiProvisioner()}  # receives WiFi credentials over BLE (WiFi page)
     ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True
@@ -715,23 +787,29 @@ def main():
             st["ble"].start()
         else:
             st["ble"].stop()
+        if page != WIFI_PAGE:  # leaving the page switches provisioning off
+            st["wifi"].stop()
 
     try:
         while running:
             now = time.time()
-            items = page_items(page)
+            st["wifi"].tick()
+            items = page_items(page, st)
             if now - last_stats >= 1:
                 st["cpu"], last_stats = cpu.usage(), now
             auto = st["settings"]["auto"]
-            busy = ui["edit"] is not None or ui["hold"] or st["ble_detail"] or st["task"]
+            busy = (ui["edit"] is not None or ui["hold"] or st["ble_detail"] or st["task"]
+                    or st["wifi"].active)
             if auto and not busy and now - last_input >= auto:
                 go(page + 1)
-                last_input, items = now, page_items(page)
+                last_input, items = now, page_items(page, st)
             if ui["hold"] and now - ui["hold"] >= HOLD_SECS:
                 action = items[ui["sel"]]
                 ui["hold"] = None
                 print(f"power: {action.label}", flush=True)
-                if action.background:
+                if action.fn:
+                    action.fn(st)
+                elif action.background:
                     st["task"] = Task(action)
                 else:
                     os.pwrite(fb, to_rgb565(render_message(*action.message)), 0)
@@ -742,7 +820,8 @@ def main():
             os.pwrite(fb, to_rgb565(frame), 0)
 
             # redraw quickly while Enter is held (progress bar) or a task runs (output)
-            timeout = 0.05 if ui["hold"] else 0.5 if st["task"] and not st["task"].done else 1.0
+            timeout = (0.05 if ui["hold"] else
+                       0.5 if (st["task"] and not st["task"].done) or st["wifi"].active else 1.0)
             for key, _ in sel.select(timeout=timeout):
                 dev = key.fileobj
                 for ev in dev.read():
@@ -764,10 +843,19 @@ def main():
                     last_input = time.time()
                     st["events"].append((last_input,
                                          f"{BUTTON_NAMES.get(dev.name, dev.name)} {key_name(ev.code)}"))
-                    items = page_items(page)
+                    items = page_items(page, st)
                     item = items[ui["sel"]] if items else None
                     if ev.code != ecodes.KEY_ENTER:
                         ui["hold"] = None
+                    wp = st["wifi"]
+                    if page == WIFI_PAGE and wp.active and ev.code in (ecodes.KEY_ENTER, ecodes.KEY_ESC):
+                        if wp.state == "confirm":  # credentials are in: Enter joins, Esc rejects
+                            wp.accept() if ev.code == ecodes.KEY_ENTER else wp.reject()
+                        elif ev.code == ecodes.KEY_ESC and wp.state != "connecting":
+                            wp.stop()
+                        continue
+                    if wp.state == "connecting" and ev.code in (ecodes.KEY_UP, ecodes.KEY_DOWN):
+                        continue  # stay until the join has finished
 
                     if ev.code in (ecodes.KEY_UP, ecodes.KEY_DOWN):        # R1/R2: pages
                         go(page + (1 if ev.code == ecodes.KEY_DOWN else -1))
@@ -805,6 +893,7 @@ def main():
             except OSError:
                 pass
         st["ble"].stop()
+        st["wifi"].stop()
         set_console_mode(KD_TEXT)  # hand the screen back to the console
         os.close(fb)
 

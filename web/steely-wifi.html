@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>steely · WiFi setup</title>
+<style>
+  :root {
+    --bg: #0c1018; --panel: #161d2a; --line: #232a37; --fg: #e6ebf0; --dim: #8892a1;
+    --accent: #46a0ff; --ok: #50c878; --warn: #f0be3c; --bad: #eb5046;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center; padding: 32px 16px;
+  }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h1 span { color: var(--dim); font-weight: 400; }
+  p { margin: 0 0 12px; }
+  .dim { color: var(--dim); font-size: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+            padding: 16px; margin-top: 16px; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer;
+           background: var(--accent); color: #fff; font-weight: 600; }
+  button.ghost { background: transparent; color: var(--accent); padding: 6px 8px; font-weight: 500; }
+  button:disabled { opacity: .45; cursor: default; }
+  label { display: block; font-size: 14px; color: var(--dim); margin: 12px 0 4px; }
+  input[type=text], input[type=password] {
+    width: 100%; font: inherit; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--dim); margin-top: 8px; }
+  ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 240px; overflow-y: auto; }
+  li button { width: 100%; display: flex; justify-content: space-between; background: transparent;
+              color: var(--fg); font-weight: 400; padding: 8px 10px; border-radius: 6px; }
+  li button:hover, li button.sel { background: #1e2d46; }
+  .sig { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #status { margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--panel);
+            border-left: 4px solid var(--dim); }
+  #status.ok { border-color: var(--ok); } #status.warn { border-color: var(--warn); }
+  #status.bad { border-color: var(--bad); } #status.info { border-color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>steely <span>· WiFi setup</span></h1>
+  <p class="dim">Sends a WiFi network name and password to steely over Bluetooth.</p>
+
+  <section id="unsupported" hidden>
+    <p><strong>This browser can't use Bluetooth.</strong></p>
+    <p class="dim">Open this page in Chrome or Edge on a computer or an Android phone.
+      Safari and browsers on iPhone and iPad don't support Web Bluetooth.</p>
+  </section>
+
+  <section id="start">
+    <p>On steely, go to the <strong>WiFi</strong> page and hold ⏎ on
+      <em>Receive over Bluetooth</em>. Then:</p>
+    <button id="connect">Connect to steely</button>
+  </section>
+
+  <section id="form" hidden>
+    <div class="row">
+      <strong>Networks steely can see</strong>
+      <button class="ghost" id="refresh" type="button">Refresh</button>
+    </div>
+    <ul id="networks"><li class="dim">Loading…</li></ul>
+
+    <form id="creds">
+      <label for="ssid">Network name (SSID)</label>
+      <input type="text" id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="32">
+      <label for="psk">Password</label>
+      <input type="password" id="psk" autocomplete="off" maxlength="64">
+      <div class="check"><input type="checkbox" id="show"><label for="show" style="margin:0">Show password</label></div>
+      <p class="dim" style="margin-top:12px">Leave the password empty for an open network.</p>
+      <button id="send" type="submit">Send to steely</button>
+    </form>
+  </section>
+
+  <div id="status" hidden></div>
+
+  <p class="dim" style="margin-top:24px">The details go over Bluetooth without encryption,
+    so someone close by with the right equipment could read them. steely only uses
+    them after someone presses ⏎ on its screen.</p>
+</main>
+
+<script>
+// keep in step with pi-dash/wifiprov.py
+const SERVICE = "f5a1c0de-57ee-4e1b-9c5a-1f1a00000000";
+const NETWORKS = "f5a1c0de-57ee-4e1b-9c5a-1f1a00000001";
+const CREDS = "f5a1c0de-57ee-4e1b-9c5a-1f1a00000002";
+const STATUS = "f5a1c0de-57ee-4e1b-9c5a-1f1a00000003";
+
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let device = null, chars = {};
+
+function show(text, kind = "info") {
+  const el = $("status");
+  el.hidden = false;
+  el.className = kind;
+  el.textContent = text;
+}
+
+const MESSAGES = {
+  waiting: s => ["Connected. Pick a network and send.", "info"],
+  confirm: s => [`Now press ⏎ on steely to join “${s.ssid}” (Esc rejects).`, "warn"],
+  connecting: s => [`steely is joining “${s.ssid}”…`, "info"],
+  connected: s => [`steely joined “${s.ssid}”` + (s.ip ? ` and has address ${s.ip}.` : ".") +
+                   (s.saved ? ` Warning: ${s.saved}.` : " It will use this network from now on."),
+                   s.saved ? "warn" : "ok"],
+  failed: s => [`steely couldn't join “${s.ssid}”: ${s.error}. It went back to its previous network. Check the password and try again.`, "bad"],
+  rejected: s => [`“${s.ssid}” was rejected on steely.`, "bad"],
+};
+
+async function readStatus() {
+  const s = JSON.parse(dec.decode(await chars.status.readValue()));
+  const [text, kind] = (MESSAGES[s.state] || (() => [`steely: ${s.state}`, "info"]))(s);
+  show(text, kind);
+  $("send").disabled = s.state === "confirm" || s.state === "connecting";
+}
+
+async function loadNetworks() {
+  const ul = $("networks");
+  ul.innerHTML = '<li class="dim">Loading…</li>';
+  const list = JSON.parse(dec.decode(await chars.networks.readValue()));
+  ul.innerHTML = "";
+  if (!list.length) ul.innerHTML = '<li class="dim">None yet. steely scans every 20 s, try Refresh.</li>';
+  for (const [ssid, signal, secured] of list) {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = `<span></span><span class="sig">${secured ? "🔒 " : ""}${signal}%</span>`;
+    b.firstChild.textContent = ssid;
+    b.onclick = () => {
+      $("ssid").value = ssid;
+      ul.querySelectorAll("button").forEach(x => x.classList.toggle("sel", x === b));
+      (secured ? $("psk") : $("send")).focus();
+    };
+    li.append(b);
+    ul.append(li);
+  }
+}
+
+async function connect() {
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    device.addEventListener("gattserverdisconnected", () => {
+      $("form").hidden = true;
+      $("start").hidden = false;
+      show("Disconnected from steely. Bluetooth on steely turns off after 5 minutes, or with Esc.", "warn");
+    });
+    show(`Connecting to ${device.name || "steely"}…`);
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    chars.networks = await svc.getCharacteristic(NETWORKS);
+    chars.creds = await svc.getCharacteristic(CREDS);
+    chars.status = await svc.getCharacteristic(STATUS);
+    // the notification only carries the state word; the full status is read after it
+    chars.status.addEventListener("characteristicvaluechanged", () => readStatus().catch(console.error));
+    await chars.status.startNotifications();
+    $("start").hidden = true;
+    $("form").hidden = false;
+    await readStatus();
+    await loadNetworks();
+  } catch (e) {
+    if (e.name === "NotFoundError") {
+      show("No steely chosen. Is Receive over Bluetooth on (WiFi page)?", "warn");
+    } else {
+      show(`Bluetooth error: ${e.message}`, "bad");
+    }
+  }
+}
+
+async function send(ev) {
+  ev.preventDefault();
+  const ssid = $("ssid").value, psk = $("psk").value;
+  if (enc.encode(ssid).length > 32) return show("The network name is longer than 32 bytes.", "bad");
+  if (psk && (psk.length < 8 || (psk.length === 64 && !/^[0-9a-f]+$/i.test(psk)))) {
+    return show("A WiFi password has 8 to 63 characters.", "bad");
+  }
+  try {
+    $("send").disabled = true;
+    await chars.creds.writeValueWithResponse(enc.encode(JSON.stringify({ ssid, psk })));
+    await readStatus();
+  } catch (e) {
+    show(`Sending failed: ${e.message}`, "bad");
+    $("send").disabled = false;
+  }
+}
+
+if (!navigator.bluetooth) {
+  $("unsupported").hidden = false;
+  $("start").hidden = true;
+}
+$("connect").onclick = connect;
+$("refresh").onclick = () => loadNetworks().catch(e => show(`Bluetooth error: ${e.message}`, "bad"));
+$("creds").onsubmit = send;
+$("show").onchange = e => { $("psk").type = e.target.checked ? "text" : "password"; };
+</script>
+</body>
+</html>

@@ -113,7 +113,7 @@ const MESSAGES = {
   connected: s => [`steely joined “${s.ssid}”` + (s.ip ? ` and has address ${s.ip}.` : ".") +
                    (s.saved ? ` Warning: ${s.saved}.` : " It will use this network from now on."),
                    s.saved ? "warn" : "ok"],
-  failed: s => [`steely couldn't join “${s.ssid}”: ${s.error}. It went back to its previous network. Check the password and try again.`, "bad"],
+  failed: s => [`steely couldn't join “${s.ssid}”: ${/[.!?)]$/.test(s.error) ? s.error : s.error + "."} It went back to its previous network. Check the password and try again.`, "bad"],
   rejected: s => [`“${s.ssid}” was rejected on steely.`, "bad"],
 };
 

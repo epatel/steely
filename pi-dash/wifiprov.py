@@ -354,8 +354,11 @@ class WifiProvisioner:
             msg = next((l.removeprefix("Error: ") for l in lines if l.startswith("Error:")),
                        lines[-1] if lines else f"nmcli exit {r.returncode}")
             msg = msg.removeprefix("Connection activation failed: ")
-            if psk and new and sec and "not be found" not in msg:  # added fine, found, didn't connect
-                msg += " (wrong password?)"
+            if psk and new and sec:
+                # The scan just saw the network, so a failure here is most likely the
+                # password. nmcli's reason for it varies ("base network connection was
+                # interrupted", "network could not be found") and doesn't say that.
+                msg = f"Probably a wrong password. ({msg})"
             print(f"wifi: joining {ssid!r} failed: {msg}", flush=True)
             for uuid in profile_uuids(name) - before:  # the profile this attempt added
                 nmcli("connection", "delete", "uuid", uuid)

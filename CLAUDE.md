@@ -1,7 +1,8 @@
 # steely
 
 Status dashboard (`pi-dash/dash.py`) for a Raspberry Pi 3B with a Lonten 2.2" 320x240
-TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in README.md.
+TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in
+README.md; bring-up details (overlays, panel init, IR, radio) in docs/hardware.md.
 
 ## Working on the Pi
 

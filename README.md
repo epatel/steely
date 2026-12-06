@@ -99,7 +99,8 @@ No HAT EEPROM, and MISO isn't wired, so everything was found by probing.
 | Right buttons, top → bottom, as printed on the HAT | GPIO 5 (✕), 24 (▼), 22 (■), 23 (●); keycodes UP, DOWN, LEFT, RIGHT |
 | IR receiver | GPIO 26, RC-5 |
 
-Buttons are active low and use the Pi's internal pull-ups.
+Buttons are active low and use the Pi's internal pull-ups. The full bring-up notes (overlays, panel
+init sequence, IR keymap, radio) are in [docs/hardware.md](docs/hardware.md).
 
 The panel stays white with the stock ILI9341 drivers (`pitft22` overlay,
 fbtft `ili9341`). It works with `mipi-dbi-spi` and the minimal init sequence

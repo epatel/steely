@@ -824,6 +824,22 @@ def key_name(code):
     return (name[0] if isinstance(name, list) else name).removeprefix("KEY_")
 
 
+def make_state(settings=None):
+    """The app state that render() and the pages read. main() uses it, and so can an
+    offline render: dash.render(page, dash.make_state()).save("/tmp/x.png").
+    Pass `settings` to render with those instead of the saved ones."""
+    return {"cpu": 0.0, "events": [], "ir": IrLog(),
+            "settings": dict(DEFAULT_SETTINGS, **settings) if settings else load_settings(),
+            # sel: selected item on the current page; edit: option index being edited;
+            # hold: when Enter went down on an action
+            "ui": {"sel": 0, "edit": None, "hold": None},
+            # ble_addr: selected device (follows the device as the list re-sorts);
+            # ble_detail: its detail view is open; ble_rows: list order as last drawn
+            "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": [],
+            "task": None,  # running/finished background Task, shown instead of the pages
+            "wifi": WifiProvisioner()}  # receives WiFi credentials over BLE (WiFi page)
+
+
 def main():
     fb = os.open(FB, os.O_RDWR)
     devs = find_inputs()
@@ -833,15 +849,7 @@ def main():
         dev.grab()  # keep button presses away from the login prompt
         sel.register(dev, selectors.EVENT_READ)
 
-    st = {"cpu": 0.0, "events": [], "ir": IrLog(), "settings": load_settings(),
-          # sel: selected item on the current page; edit: option index being edited;
-          # hold: when Enter went down on an action
-          "ui": {"sel": 0, "edit": None, "hold": None},
-          # ble_addr: selected device (follows the device as the list re-sorts);
-          # ble_detail: its detail view is open; ble_rows: list order as last drawn
-          "ble": BleScanner(), "ble_addr": None, "ble_detail": False, "ble_rows": [],
-          "task": None,  # running/finished background Task, shown instead of the pages
-          "wifi": WifiProvisioner()}  # receives WiFi credentials over BLE (WiFi page)
+    st = make_state()
     ui = st["ui"]
     cpu = Cpu()
     page, running = 0, True

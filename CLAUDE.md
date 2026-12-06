@@ -43,8 +43,8 @@ TFT HAT: 6 buttons plus an IR receiver. Pin map and hardware background are in R
 ## Checking UI changes without looking at the panel
 
 - Render offline: `import dash` on the Pi, then
-  `dash.render(page, st).save("/tmp/x.png")`. Build `st` the way `main()` does.
-  Copy the PNG back with scp and view it.
+  `dash.render(page, dash.make_state()).save("/tmp/x.png")`. Copy the PNG back with
+  scp and view it.
 - Screenshot the live panel: read 153600 bytes from `/dev/fb1` and open them with
   `Image.frombytes("RGB", (320, 240), data, "raw", "BGR;16")`.
 - Button behaviour can only be tested on the device: ask the user to press buttons.

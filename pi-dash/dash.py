@@ -263,6 +263,7 @@ class BleScanner:
         self.devices = {}
         self.lock = threading.Lock()
         self.error = ""
+        self.hidden = 0  # devices left out of the last snapshot by the Apple filter
         self.running = False
         self._scanner = None
         self._loop = asyncio.new_event_loop()
@@ -314,16 +315,20 @@ class BleScanner:
             self.running = False
             asyncio.run_coroutine_threadsafe(self._stop(), self._loop)
 
-    def snapshot(self, keep=None):
+    def snapshot(self, keep=None, hide_apple=False):
         """[(address, label, rssi, age)] strongest first. Drops stale devices, except
-        `keep` (the device whose detail view is open)."""
+        `keep` (the device whose detail view is open). With hide_apple, leaves out
+        unnamed Apple devices (Find My, Continuity, AirPods... beacons that rotate their
+        address every few minutes and flood the list); named ones stay."""
         now = time.time()
         with self.lock:
             for a in [a for a, d in self.devices.items()
                       if now - d["seen"] > BLE_MAX_AGE and a != keep]:
                 del self.devices[a]
             rows = [(a, d["name"] or d["mfr"], d["rssi"], now - d["seen"])
-                    for a, d in self.devices.items()]
+                    for a, d in self.devices.items()
+                    if not (hide_apple and a != keep and not d["name"] and d["mfr"] == "Apple")]
+            self.hidden = len(self.devices) - len(rows)
         return sorted(rows, key=lambda r: -r[2])
 
     def device(self, addr):
@@ -347,12 +352,13 @@ def page_ble(d, st):
     if st["ble_detail"]:
         return page_ble_detail(d, st)
     ble = st["ble"]
-    rows = ble.snapshot()
+    rows = ble.snapshot(hide_apple=st["settings"]["ble_apple"] == "hide")
     st["ble_rows"] = [r[0] for r in rows]
     if st["ble_addr"] not in st["ble_rows"]:  # nothing selected yet, or it went away
         st["ble_addr"] = rows[0][0] if rows else None
     selected = st["ble_rows"].index(st["ble_addr"]) if rows else 0
-    status = ble.error[:40] if ble.error else f"{len(rows)} devices · scanning"
+    hidden = f" · {ble.hidden} Apple hidden" if ble.hidden else ""
+    status = ble.error[:40] if ble.error else f"{len(rows)} devices{hidden}"
     d.text((14, 40), status, font=F_SMALL, fill=BAD if ble.error else DIM)
     if rows:
         d.text((306, 40), st["ble_addr"], font=F_SMALL, fill=DIM, anchor="ra")
@@ -371,7 +377,8 @@ def page_ble(d, st):
 
 def page_ble_detail(d, st):
     addr = st["ble_addr"]
-    st["ble_rows"] = [r[0] for r in st["ble"].snapshot(keep=addr)]  # keeps R3/R4 stepping live
+    hide = st["settings"]["ble_apple"] == "hide"
+    st["ble_rows"] = [r[0] for r in st["ble"].snapshot(keep=addr, hide_apple=hide)]  # keeps R3/R4 stepping live
     dev = st["ble"].device(addr)
     if dev is None:
         d.text((W // 2, 120), "Device no longer heard", font=F_MED, fill=DIM, anchor="mm")
@@ -418,7 +425,8 @@ def page_ble_detail(d, st):
 SETTINGS_FILE = "/var/lib/pi-dash/settings.json"
 # auto: auto-rotate interval in seconds, 0 = off
 # loop: titles of the pages auto-rotate shows; None = all but NOT_IN_LOOP
-DEFAULT_SETTINGS = {"auto": 0, "loop": None}
+# ble_apple: "hide" or "show" unnamed Apple devices on the BLE page
+DEFAULT_SETTINGS = {"auto": 0, "loop": None, "ble_apple": "hide"}
 NOT_IN_LOOP = ("Settings", "Power")
 
 
@@ -598,11 +606,13 @@ def interfaces():
 
 
 AUTO_ROTATE = Choice("auto", "Auto-rotate pages", [(0, "Off"), (5, "5 s"), (10, "10 s"), (30, "30 s")])
+BLE_APPLE = Choice("ble_apple", "BLE: Apple beacons", [("hide", "Hide"), ("show", "Show")])
 
 
 def settings_items(st):
-    """Auto-rotate interval, then a checkbox per page: is it in the rotation?"""
-    return [AUTO_ROTATE] + [Toggle("loop", title, title) for title, _, _ in PAGES]
+    """Auto-rotate interval, the BLE Apple filter, then a checkbox per page: is it in
+    the rotation?"""
+    return [AUTO_ROTATE, BLE_APPLE] + [Toggle("loop", title, title) for title, _, _ in PAGES]
 
 
 def loop_pages(settings):
@@ -700,13 +710,12 @@ def draw_provisioning(d, wp):
 
 def page_settings(d, st):
     items = settings_items(st)
-    draw_items(d, st, items[:1], 40, row_h=28)  # the interval, always shown
-    d.text((14, 72), "Pages in the rotation", font=F_SMALL, fill=DIM)
+    n = 2  # the choices (interval, BLE filter), always shown
+    draw_items(d, st, items[:n], 40, row_h=28)
+    d.text((14, 100), "Pages in the rotation", font=F_SMALL, fill=DIM)
     ui = st["ui"]
-    if ui["sel"] == 0:  # keep the checkbox list unselected while on the interval
-        draw_items(d, dict(st, ui=dict(ui, sel=-1)), items[1:], 88, row_h=26, rows=5)
-    else:
-        draw_items(d, dict(st, ui=dict(ui, sel=ui["sel"] - 1)), items[1:], 88, row_h=26, rows=5)
+    sel = ui["sel"] - n if ui["sel"] >= n else -1  # no checkbox selected while on a choice
+    draw_items(d, dict(st, ui=dict(ui, sel=sel)), items[n:], 116, row_h=26, rows=4)
 
 
 def page_power(d, st):
